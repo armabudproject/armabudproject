@@ -557,7 +557,6 @@ th.sortable.sorted .sort-arrow{opacity:1;color:var(--accent)}
       <div class="logo-sub">project manager v4.0</div>
     </div>
   </div>
-  <div style="padding:8px 16px 12px"><label for="work-year" style="display:block;font-size:11px;color:var(--text2);margin-bottom:4px">Робочий рік</label><select id="work-year" class="form-input" onchange="setWorkYear(this.value)" aria-label="Робочий рік"></select></div>
   <nav class="sidebar-nav">
     <div class="nav-label">Головне</div>
     <button class="nav-item active" onclick="navigate(&#39;dashboard&#39;)" id="nav-dashboard">
@@ -1228,7 +1227,6 @@ th.sortable.sorted .sort-arrow{opacity:1;color:var(--accent)}
 
 <div id="print-area"></div>
 
-<script src="year-accounting.js"></script>
 <script>
 // ── РЕЖИМ ДОСТУПУ ── (true = тільки перегляд: без створення/редагування/видалення)
 var READONLY=new URLSearchParams(location.search).get('view')==='readonly';
@@ -1325,29 +1323,6 @@ const LS='armabudproject_v2';
 let state={projects:[],executors:[],tasks:[]};
 let curPid=null;
 let fbSaveTimer=null;
-let workYear=new Date().getFullYear();
-function yearProjects(){return (state.projects||[]).filter(p=>ArmabudYearAccounting.projectInYear(p,workYear));}
-function yearTotal(values){return Object.entries(values||{}).reduce((sum,[key,value])=>sum+(key.startsWith(workYear+'-')?(+value||0):0),0);}
-function refreshYearSelect(){
-  const select=document.getElementById('work-year');if(!select)return;
-  const years=new Set([workYear,new Date().getFullYear(),new Date().getFullYear()+1]);
-  for(let year=new Date().getFullYear()-5;year<=new Date().getFullYear()+10;year++)years.add(year);
-  const add=value=>{const y=ArmabudYearAccounting.yearOf(value);if(y)years.add(y);};
-  (state.projects||[]).forEach(p=>{add(p.date);add(p.deadline);add(p.expectedPaymentDate);(p.advances||[]).forEach(a=>add(a.date));(p.sections||[]).forEach(s=>{add(s.plannedPayDate);add(s.deadline);(s.payments||[]).forEach(a=>add(a.date));});});
-  (state.tasks||[]).forEach(t=>add(t.deadline));
-  [state.adminCosts,state.adminImports,state.partnerInvestments].forEach(obj=>Object.keys(obj||{}).forEach(key=>add(key+'-01')));
-  select.innerHTML=[...years].sort((a,b)=>a-b).map(year=>`<option value="${year}">${year}</option>`).join('');select.value=String(workYear);
-}
-function setWorkYear(value){
-  const year=Number(value);if(!Number.isInteger(year))return;workYear=year;refreshYearSelect();
-  const active=document.querySelector('.page.active');const page=active&&active.id.replace(/^page-/,'');
-  navigate(page==='detail'?'detail':page==='executor-detail'?'executor-detail':page||'dashboard',page==='detail'?curPid:curExId);
-}
-function yearDataWarning(){
-  const incomplete=(state.projects||[]).map(p=>({p,issues:ArmabudYearAccounting.missingDates(p)})).filter(x=>x.issues.length);
-  if(!incomplete.length)return '';
-  return `<details style="margin:10px 0;padding:10px 14px;border:1px solid var(--amber);border-radius:8px;color:var(--text2);font-size:12px"><summary style="cursor:pointer;color:var(--amber);font-weight:700">⚠️ Перевірте дати в ${incomplete.length} проєктах: частину сум неможливо точно розподілити за роками</summary><div style="margin-top:8px">${incomplete.map(x=>`<div style="margin:4px 0">${esc(x.p.name||'Без назви')}: ${x.issues.map(esc).join(', ')}</div>`).join('')}</div></details>`;
-}
 
 // Показуємо статус синхронізації
 function showSyncStatus(msg,color){
@@ -1459,7 +1434,6 @@ function calcPnl(p){
 let curExId=null;
 
 function navigate(page,pid){
-  refreshYearSelect();
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
   const pageMap={'dashboard':'dashboard','projects':'projects','detail':'detail','executors':'executors','executor-detail':'executor-detail','workload':'workload','tasks':'tasks','radar':'radar','economics':'economics','admin-costs':'admin-costs','service':'service'};
@@ -1481,9 +1455,9 @@ function navigate(page,pid){
 
 // Лічильник біля РАДАР: прострочені задачі + проекти в зоні ризику
 function radarCounts(){
-  const overdue=(state.tasks||[]).filter(t=>ArmabudYearAccounting.yearOf(t.deadline)===workYear&&isOverdue(t.deadline)&&(t.status||'todo')!=='done').length;
+  const overdue=(state.tasks||[]).filter(t=>t.deadline&&isOverdue(t.deadline)&&(t.status||'todo')!=='done').length;
   let risk=0;
-  yearProjects().forEach(p=>{
+  (state.projects||[]).forEach(p=>{
     if((p.status||'active')!=='active'||!p.deadline)return;
     if(daysLeft(p.deadline)>14)return;
     const secs=p.sections||[];const total=secs.length;
@@ -1874,7 +1848,7 @@ function dashSortArrow(key){
 // Блок «Потребує уваги»
 function renderAttention(){
   const el=document.getElementById('dash-attention');if(!el)return;
-  const overdueTasks=(state.tasks||[]).map((t,i)=>({t,i})).filter(x=>ArmabudYearAccounting.yearOf(x.t.deadline)===workYear&&isOverdue(x.t.deadline)&&(x.t.status||'todo')!=='done');
+  const overdueTasks=(state.tasks||[]).map((t,i)=>({t,i})).filter(x=>x.t.deadline&&isOverdue(x.t.deadline)&&(x.t.status||'todo')!=='done');
 
   if(!overdueTasks.length){el.innerHTML='';return;}
 
@@ -1902,7 +1876,7 @@ function renderRadar(){
   // Прострочені задачі
   const ov=document.getElementById('radar-overdue');
   if(ov){
-    const overdueTasks=(state.tasks||[]).filter(t=>ArmabudYearAccounting.yearOf(t.deadline)===workYear&&isOverdue(t.deadline)&&(t.status||'todo')!=='done');
+    const overdueTasks=(state.tasks||[]).filter(t=>t.deadline&&isOverdue(t.deadline)&&(t.status||'todo')!=='done');
     if(!overdueTasks.length){
       ov.innerHTML=`<div class="card"><div class="card-head"><span class="card-title">⏰ Прострочені задачі</span></div><div style="padding:18px;color:var(--text3);font-size:13px;text-align:center">Прострочених задач немає 👍</div></div>`;
     }else{
@@ -1920,7 +1894,7 @@ function renderRadar(){
   const rk=document.getElementById('radar-risk');
   if(rk){
     const risk=[];
-    yearProjects().forEach(p=>{
+    (state.projects||[]).forEach(p=>{
       if((p.status||'active')!=='active')return;
       if(!p.deadline)return;
       const dl=daysLeft(p.deadline);
@@ -1991,31 +1965,28 @@ function calcCashflow(){
   });
 
   // Always cover full current year Jan–Dec; extend if data goes beyond
-  const yearStart=workYear+'-01';
-  const yearEnd=workYear+'-12';
+  const yearStart=now.getFullYear()+'-01';
+  const yearEnd=now.getFullYear()+'-12';
   if(bwdStart>yearStart)bwdStart=yearStart;
   if(fwdEnd<yearEnd)fwdEnd=yearEnd;
 
-  const allKeys=monthRange(yearStart,yearEnd);
+  const allKeys=monthRange(bwdStart,fwdEnd);
   const fwdKeys=allKeys;
   const bwdKeys=allKeys;
 
   // ── FORECAST (current → latest date in data) ──────────────────────────────
   const fwd={};
-  fwdKeys.forEach(k=>{fwd[k]={income:0,expenses:0,tax:0,actualIncome:0,plannedIncome:0,actualExpense:0,plannedExpense:0};});
+  fwdKeys.forEach(k=>{fwd[k]={income:0,expenses:0};});
 
   (state.projects||[]).forEach(p=>{
     if(p.type==='БП')return; // БП виключаємо
-    (p.advances||[]).forEach(a=>{const k=monthKey(a.date);if(fwd[k]){const value=+(a.amount)||0;fwd[k].income+=value;fwd[k].actualIncome+=value;fwd[k].tax+=value*txr(p)/100;}});
-    const epKey=monthKey(p.expectedPaymentDate);
-    const remaining=Math.max(0,calcPnl(p).remaining);
-    if(fwd[epKey]){fwd[epKey].income+=remaining;fwd[epKey].plannedIncome+=remaining;fwd[epKey].tax+=remaining*txr(p)/100;}
-    (p.sections||[]).forEach(s=>{
-      (s.payments||[]).forEach(pay=>{const k=monthKey(pay.date);if(fwd[k]){const value=+(pay.amount)||0;fwd[k].expenses+=value;fwd[k].actualExpense+=value;}});
-      const k=monthKey(s.plannedPayDate);
-      const remainingCost=Math.max(0,(+s.cost||0)-(+s.paid||0));
-      if(fwd[k]){fwd[k].expenses+=remainingCost;fwd[k].plannedExpense+=remainingCost;}
-    });
+    const epKey=monthKey(p.expectedPaymentDate||p.deadline);
+    if(!epKey||fwd[epKey]===undefined)return;
+    // Дохід: вартість договору → на очікувану дату оплати
+    if((+(p.revenue)||0)>0) fwd[epKey].income+=+(p.revenue)||0;
+    // Витрати: сума вартостей всіх розділів → на той самий місяць
+    const totalSectionCosts=(p.sections||[]).reduce((a,s)=>a+(+(s.cost)||0),0);
+    if(totalSectionCosts>0) fwd[epKey].expenses+=totalSectionCosts;
   });
 
   // Add admin costs and partner investments to each forecast month
@@ -2036,11 +2007,6 @@ function calcCashflow(){
       'Прихід':fwd[k].income,
       'Інвестиції':fwd[k].investments,
       'Виплати':fwd[k].expenses,
-      'Податки':fwd[k].tax,
-      'Факт надходження':fwd[k].actualIncome,
-      'Очікувані надходження':fwd[k].plannedIncome,
-      'Факт виплати':fwd[k].actualExpense,
-      'Очікувані виплати':fwd[k].plannedExpense,
       'Баланс місяця':monthBalance,
       'Наростаючий баланс':cumulative
     };
@@ -2051,7 +2017,6 @@ function calcCashflow(){
   bwdKeys.forEach(k=>{bwd[k]={income:0,expenses:0,planned:0,investments:+(partnerInv[k])||0};});
 
   (state.projects||[]).forEach(p=>{
-    if(p.type==='БП')return;
     (p.advances||[]).forEach(a=>{
       const ak=monthKey(a.date);
       if(ak&&bwd[ak]!==undefined) bwd[ak].income+=+(a.amount)||0;
@@ -2085,6 +2050,13 @@ function calcCashflow(){
     'Баланс':bwd[k].income+bwd[k].investments-bwd[k].expenses
   }));
 
+  console.group('%c💰 ArmabudPM — Касовий потік','color:#EAB94C;font-weight:bold;font-size:14px');
+  console.log(`%c📈 ПРОГНОЗ ${curKey} → ${fwdEnd}`,'color:#4ade80;font-weight:bold');
+  console.table(forecast);
+  console.log(`%c📊 РУХ КОШТІВ ${bwdStart} → ${curKey}`,'color:#38bdf8;font-weight:bold');
+  console.table(history);
+  console.groupEnd();
+
   return{forecast,history,fwdKeys,bwdKeys};
 }
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2114,7 +2086,7 @@ function renderCashflowCharts(){
     const balance=cf.forecast.map(r=>r['Баланс місяця']);
 
     // ── Річний підсумок (тільки поточний календарний рік) ────────────────
-    const curYear=workYear;
+    const curYear=new Date().getFullYear();
     const yearRows=cf.forecast.filter(r=>r['Місяць']&&r['Місяць'].startsWith(curYear+'-'));
     const yearProjectRev=yearRows.reduce((a,r)=>a+r['Прихід'],0);
     const yearInv=yearRows.reduce((a,r)=>a+r['Інвестиції'],0);
@@ -2124,7 +2096,11 @@ function renderCashflowCharts(){
     const yearAdminTotal=Object.entries(state.adminCosts||{}).filter(([k])=>k.startsWith(curYear+'-')).reduce((a,[,v])=>a+(+(v)||0),0);
     const yearProjectCosts=yearExpenses-yearAdminTotal;
     // Податки: сума по проектах з expectedPaymentDate в поточному році
-    const yearTax=yearRows.reduce((sum,row)=>sum+(row['Податки']||0),0);
+    const yearTax=(state.projects||[]).filter(p=>p.type!=='БП').reduce((a,p)=>{
+      const ep=p.expectedPaymentDate||p.deadline||'';
+      if(!ep.startsWith(curYear+'-')&&!ep.startsWith(curYear+'/'))return a;
+      return a+(calcPnl(p).tax||0);
+    },0);
     // Річні витрати з поверненням інвестицій та податками
     const yearExpensesTotal=yearExpenses+yearInv+yearTax;
     // Баланс: дохід від проектів мінус витрати мінус податки (інвестиції взаємно скасовуються)
@@ -2133,7 +2109,12 @@ function renderCashflowCharts(){
     const balColor=yearBalance>=0?GREEN:RED;
 
     // ── Проекти з датою поза поточним роком ──────────────────────────────
-    const wrongDateProjects=[]; // Проєкти інших років не є помилкою.
+    const wrongDateProjects=(state.projects||[]).filter(p=>{
+      if(p.type==='БП')return false;
+      const ep=p.expectedPaymentDate||p.deadline;
+      if(!ep)return false;
+      return !ep.startsWith(curYear+'-')&&!ep.startsWith(curYear+'/');
+    });
 
     const subLine=(label,val,color)=>`<div style="display:flex;justify-content:space-between;align-items:center;margin-top:5px;padding-top:5px;border-top:1px solid rgba(128,128,128,0.15)"><span style="font-size:12px;color:${color||'var(--text2)'};opacity:0.8">${label}</span><span style="font-size:12px;font-weight:700;color:${color||'var(--text2)'}">${fmt(val)} грн</span></div>`;
 
@@ -2142,26 +2123,22 @@ function renderCashflowCharts(){
       gapEl.innerHTML=
         `<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;padding:0 2px">
           <div style="flex:1;min-width:150px;padding:10px 14px;border-radius:7px;background:rgba(56,189,248,0.10);border:1px solid rgba(56,189,248,0.28)">
-            <div style="color:${BLUE};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px">📥 Дохід: факт + прогноз</div>
+            <div style="color:${BLUE};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px">📥 Річний дохід</div>
             <div style="color:${BLUE};font-size:16px;font-weight:800">${fmt(yearIncome)} грн</div>
             ${subLine('від проектів',yearProjectRev,BLUE)}
-            ${subLine('з них отримано',yearRows.reduce((sum,row)=>sum+row['Факт надходження'],0),BLUE)}
-            ${subLine('з них очікується',yearRows.reduce((sum,row)=>sum+row['Очікувані надходження'],0),BLUE)}
             ${subLine('інвестиції',yearInv,BLUE)}
           </div>
           <div style="flex:1;min-width:150px;padding:10px 14px;border-radius:7px;background:rgba(234,185,76,0.10);border:1px solid rgba(234,185,76,0.28)">
-            <div style="color:${YELLOW};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px">📤 Витрати: факт + прогноз</div>
+            <div style="color:${YELLOW};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px">📤 Річні витрати</div>
             <div style="color:${YELLOW};font-size:16px;font-weight:800">${fmt(yearExpensesTotal)} грн</div>
             ${subLine('витрати по проектах',yearProjectCosts,YELLOW)}
-            ${subLine('з них сплачено',yearRows.reduce((sum,row)=>sum+row['Факт виплати'],0),YELLOW)}
-            ${subLine('з них заплановано',yearRows.reduce((sum,row)=>sum+row['Очікувані виплати'],0),YELLOW)}
             ${subLine('адмінвитрати',yearAdminTotal,YELLOW)}
             ${subLine('податки',yearTax,YELLOW)}
             ${subLine('повернення інвестицій',yearInv,YELLOW)}
           </div>
           <div style="flex:1;min-width:150px;padding:10px 14px;border-radius:7px;background:${yearBalance>=0?'rgba(74,222,128,0.10)':'rgba(248,113,113,0.10)'};border:1px solid ${yearBalance>=0?'rgba(74,222,128,0.28)':'rgba(248,113,113,0.28)'}">
-            <div style="color:${balColor};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px">⚖️ Прогноз балансу за рік</div>
-            <div style="color:${balColor};font-size:16px;font-weight:800">${yearProjects().some(p=>p.type!=='БП'&&ArmabudYearAccounting.missingDates(p).length)?'— (неповні дати)':(yearBalance>=0?'+':'')+fmt(yearBalance)}</div>
+            <div style="color:${balColor};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px">⚖️ Річний баланс</div>
+            <div style="color:${balColor};font-size:16px;font-weight:800">${yearBalance>=0?'+':''}${fmt(yearBalance)} грн</div>
           </div>
         </div>`
         +(negMonths.length
@@ -2269,14 +2246,14 @@ function renderGantt(){
   const now=new Date();
   const todayStr=now.toISOString().slice(0,10);
   // use deadline OR expectedPaymentDate as end; p.date as start
-  const projs=yearProjects()
+  const projs=(state.projects||[])
     .map(p=>({...p,_end:p.deadline||p.expectedPaymentDate}))
     .filter(p=>p._end);
   if(!projs.length){
     el.innerHTML='<p style="color:var(--text3);padding:12px 0;font-size:13px">Заповніть поле «Дедлайн здачі проекту» або «Очікувана дата доплати» в картці проекту</p>';
     return;
   }
-  const yr=workYear;
+  const yr=now.getFullYear();
   let minD=yr+'-01-01',maxD=yr+'-12-31';
   projs.forEach(p=>{
     if(p.date&&p.date<minD)minD=p.date;
@@ -2330,22 +2307,21 @@ function renderEconomics(){
   const el=document.getElementById('economics-content');if(!el)return;
   calcCashflow(); // виводить таблиці в консоль браузера (Cmd+Option+J)
   const metrics=[
-    {k:'rev',label:'Фактичний дохід за рік',color:'#4a9eff',fn:pl=>pl.rev},
-    {k:'tax',label:'Податки ЄП (розрахунок)',color:'var(--amber)',fn:pl=>pl.tax},
-    {k:'costs',label:'Виплати виконавцям за рік',color:'var(--amber)',fn:pl=>pl.totalCosts},
+    {k:'rev',label:'Загальний дохід',color:'#4a9eff',fn:pl=>pl.rev},
+    {k:'tax',label:'Податки ЄП',color:'var(--amber)',fn:pl=>pl.tax},
+    {k:'costs',label:'Витрати',color:'var(--amber)',fn:pl=>pl.totalCosts},
     {k:'net',label:'Прибуток',color:'var(--green)',fn:pl=>pl.net},
     {k:'adv',label:'Отримано від замовників',color:'#38bdf8',fn:pl=>pl.adv},
     {k:'remaining',label:'Залишок від замовника',color:'var(--amber)',fn:pl=>pl.remaining},
     {k:'paid',label:'Оплачено виконавцям',color:'var(--green)',fn:pl=>pl.paid},
     {k:'toPay',label:'Залишок виконавцям',color:'var(--red)',fn:pl=>pl.toPay},
   ];
-  const bpProjects=yearProjects().filter(p=>p.type==='БП');
-  const pls=yearProjects().filter(p=>p.type!=='БП').map(p=>({p,pl:ArmabudYearAccounting.annualPnl(p,workYear)}));
-  const yearIncomplete=pls.some(x=>ArmabudYearAccounting.missingDates(x.p).length);
-  const totalAdmin=yearTotal(state.adminCosts);
-  const totalInv=yearTotal(state.partnerInvestments);
-  const bpRev=bpProjects.reduce((a,p)=>a+ArmabudYearAccounting.annualPnl(p,workYear).rev,0);
-  const bpCosts=bpProjects.reduce((a,p)=>a+ArmabudYearAccounting.annualPnl(p,workYear).totalCosts,0);
+  const bpProjects=state.projects.filter(p=>p.type==='БП');
+  const pls=state.projects.filter(p=>p.type!=='БП').map(p=>({p,pl:calcPnl(p)}));
+  const totalAdmin=Object.values(state.adminCosts||{}).reduce((a,v)=>a+(+v||0),0);
+  const totalInv=Object.values(state.partnerInvestments||{}).reduce((a,v)=>a+(+v||0),0);
+  const bpRev=bpProjects.reduce((a,p)=>a+calcPnl(p).rev,0);
+  const bpCosts=bpProjects.reduce((a,p)=>a+calcPnl(p).totalCosts,0);
   const bpActive=econActiveMetric==='bp';
   const bpCardInline=bpProjects.length?`<div class="metric metric-clickable${bpActive?' econ-active':''}" style="--mc:#9aa3b2;cursor:pointer" onclick="econSelect('bp')">`
     +`<div class="metric-label">\u041F\u0440\u043E\u0435\u043A\u0442\u0438 \u0411\u041F <span style="opacity:.5;font-size:9px">${bpActive?'\u25B2':'\u25BC'}</span></div>`
@@ -2360,20 +2336,20 @@ function renderEconomics(){
     const active=econActiveMetric===m.k;
     cards+=`<div class="metric metric-clickable${active?' econ-active':''}" style="--mc:${m.color};cursor:pointer" onclick="econSelect('${m.k}')">`
       +`<div class="metric-label">${m.label} <span style="opacity:.5;font-size:9px">${active?'\u25B2':'\u25BC'}</span></div>`
-      +`<div class="metric-value" style="color:${m.color}">${yearIncomplete&&m.k==='net'?'—':fmt(total)}</div>${yearIncomplete&&m.k==='net'?'<div style="font-size:11px;color:var(--amber)">Неповні дати оплат</div>':''}</div>`;
+      +`<div class="metric-value" style="color:${m.color}">${fmt(total)}</div></div>`;
     if(m.k==='rev')cards+=bpCardInline;
   });
   cards+=`<div class="metric" style="--mc:#A974E6">`
-    +`<div class="metric-label">\u0410\u0434\u043C\u0456\u043D\u0432\u0438\u0442\u0440\u0430\u0442\u0438 ${workYear}</div>`
+    +`<div class="metric-label">\u0410\u0434\u043C\u0456\u043D\u0432\u0438\u0442\u0440\u0430\u0442\u0438 ${new Date().getFullYear()}</div>`
     +`<div class="metric-value" style="color:#A974E6">${fmt(totalAdmin)}</div></div>`;
   cards+=`<div class="metric" style="--mc:#EAB94C">`
-    +`<div class="metric-label">\u0406\u043D\u0432\u0435\u0441\u0442\u0438\u0446\u0456\u0457 \u043F\u0430\u0440\u0442\u043D\u0435\u0440\u0456\u0432 ${workYear}</div>`
+    +`<div class="metric-label">\u0406\u043D\u0432\u0435\u0441\u0442\u0438\u0446\u0456\u0457 \u043F\u0430\u0440\u0442\u043D\u0435\u0440\u0456\u0432 ${new Date().getFullYear()}</div>`
     +`<div class="metric-value" style="color:#EAB94C">${fmt(totalInv)}</div></div>`;
   const netAfterAdmin=pls.reduce((a,x)=>a+(x.pl.net||0),0)-totalAdmin;
   const nacColor=netAfterAdmin>=0?'var(--green)':'var(--red)';
   cards+=`<div class="metric" style="--mc:${nacColor}" title="\u0414\u043E\u0445\u0456\u0434 \u0432\u0456\u0434 \u043F\u0440\u043E\u0435\u043A\u0442\u0456\u0432 + \u0406\u043D\u0432\u0435\u0441\u0442\u0438\u0446\u0456\u0457 \u2212 \u041F\u043E\u0434\u0430\u0442\u043A\u0438 \u2212 \u0412\u0438\u0442\u0440\u0430\u0442\u0438 \u2212 \u0410\u0434\u043C\u0456\u043D\u0432\u0438\u0442\u0440\u0430\u0442\u0438 \u2212 \u0406\u043D\u0432\u0435\u0441\u0442\u0438\u0446\u0456\u0457">`
     +`<div class="metric-label">\u0411\u0430\u043B\u0430\u043D\u0441</div>`
-    +`<div class="metric-value" style="color:${nacColor}">${yearIncomplete?'—':fmt(netAfterAdmin)}</div>${yearIncomplete?'<div style="font-size:11px;color:var(--amber)">Неповні дати оплат</div>':''}</div>`;
+    +`<div class="metric-value" style="color:${nacColor}">${fmt(netAfterAdmin)}</div></div>`;
   // --- \u0426\u0456\u043B\u044C\u043E\u0432\u0438\u0439 \u0434\u043E\u0445\u0456\u0434 \u0434\u043B\u044F \u043F\u0440\u0438\u0431\u0443\u0442\u043A\u0443 1 \u043C\u043B\u043D ---
   const _totalRev=pls.reduce((a,x)=>a+(x.pl.rev||0),0);
   const _totalTax=pls.reduce((a,x)=>a+(x.pl.tax||0),0);
@@ -2387,7 +2363,7 @@ function renderEconomics(){
   const _taxPct=_totalRev>0?Math.round(_totalTax/_totalRev*100):0;
   const _costPct=_totalRev>0?Math.round(_totalProjCosts/_totalRev*100):0;
   let targetBanner='';
-  if(_targetRev!=null&&!yearIncomplete){
+  if(_targetRev!=null){
     const _progressPct=_totalRev>0?Math.min(100,Math.round(_totalRev/_targetRev*100)):0;
     targetBanner=`<div style="margin-bottom:12px;padding:14px 20px;border-radius:var(--r);border:1.5px solid rgba(45,212,191,0.4);background:color-mix(in srgb,#2dd4bf 6%,var(--bg2));display:flex;flex-wrap:wrap;align-items:center;gap:16px 28px">
       <div style="flex:0 0 auto">
@@ -2409,7 +2385,7 @@ function renderEconomics(){
   }
   let panel='';
   if(econActiveMetric==='bp'){
-    const bpRows=bpProjects.map(p=>{const pl=ArmabudYearAccounting.annualPnl(p,workYear);return{id:p.id,name:p.name,client:p.client,rev:pl.rev,costs:pl.totalCosts};}).sort((a,b)=>b.rev-a.rev);
+    const bpRows=bpProjects.map(p=>{const pl=calcPnl(p);return{id:p.id,name:p.name,client:p.client,rev:pl.rev,costs:pl.totalCosts};}).sort((a,b)=>b.rev-a.rev);
     const bpBodyRows=bpRows.map(r=>`<tr style="cursor:pointer" onclick="navigate('detail','${r.id}')"><td><div style="font-weight:600">${r.name}</div>${r.client?`<div style="font-size:11px;color:var(--text2);margin-top:2px">${r.client}</div>`:''}</td><td class="mono" style="text-align:right;color:#4a9eff">${fmt(r.rev)}</td><td class="mono" style="text-align:right;color:var(--amber)">${fmt(r.costs)}</td></tr>`).join('')
       +`<tr style="border-top:2px solid var(--border)"><td style="font-weight:700">Разом</td><td class="mono" style="text-align:right;font-weight:800;color:#4a9eff">${fmt(bpRev)}</td><td class="mono" style="text-align:right;font-weight:800;color:var(--amber)">${fmt(bpCosts)}</td></tr>`;
     panel=`<div class="card" style="margin-top:14px"><div class="card-head"><span class="card-title">Розшифровка: Проекти БП</span><span style="font-size:12px;color:var(--text3)">${bpProjects.length} проєкт${bpProjects.length===1?'':(bpProjects.length<5?'и':'ів')}</span></div>`
@@ -2427,7 +2403,7 @@ function renderEconomics(){
   }else{
     panel='<div style="margin-top:16px;text-align:center;color:var(--text3);font-size:13px;padding:8px">Натисніть на будь-який показник, щоб побачити розшифровку по проектах</div>';
   }
-  const year=workYear;
+  const year=new Date().getFullYear();
   const MON_SHORT=['Січ','Лют','Бер','Кві','Тра','Чер','Лип','Сер','Вер','Жов','Лис','Гру'];
   const adminInputs=MON_SHORT.map((mn,i)=>{
     const key=year+'-'+String(i+1).padStart(2,'0');
@@ -2479,8 +2455,8 @@ function renderEconomics(){
     </div>
     <div class="card" style="margin-top:14px">
       <div class="card-head">
-        <span class="card-title">📈 Касовий потік: факт і очікувані оплати</span>
-        <span style="font-size:11px;color:var(--text3)">🔵 дохід · 🟡 витрати · ● баланс місяця до податків; факт + очікування</span>
+        <span class="card-title">📈 Касовий потік по місяцях</span>
+        <span style="font-size:11px;color:var(--text3)">🔵 дохід · 🟡 витрати · ● баланс місяця</span>
       </div>
       <div class="card-body" style="position:relative;height:300px;padding-top:8px">
         <canvas id="cf-forecast-chart"></canvas>
@@ -2494,19 +2470,16 @@ function renderEconomics(){
       </div>
       <div class="card-body" id="gantt-panel" style="padding-top:8px"></div>
     </div>`;
-  el.innerHTML=`<div style="margin-bottom:10px;color:var(--text2);font-size:12px">${workYear}: фактичні надходження та виплати за датами. Податок — розрахунок за ставкою проєкту; залишки — за датованими оплатами. Оплати без дати не включено.</div>`+yearDataWarning()+targetBanner+'<div class="metrics">'+cards+'</div>'+panel+chartPanels;
+  el.innerHTML=targetBanner+'<div class="metrics">'+cards+'</div>'+panel+chartPanels;
   requestAnimationFrame(renderCashflowCharts);
   requestAnimationFrame(renderGantt);
 }
 
 function renderDashboard(){
   const el=document.getElementById('dash-metrics');
-  const currentProjects=yearProjects();
-  const yearIncomplete=currentProjects.some(p=>p.type!=='БП'&&ArmabudYearAccounting.missingDates(p).length);
-  if(!currentProjects.length){
+  if(!state.projects.length){
     el.innerHTML='';
-    document.getElementById('dash-extra').innerHTML='';
-    document.getElementById('dash-attention').innerHTML=yearDataWarning()+emptyState('dashboard','Проєктів за '+workYear+' рік немає','Проєкти з’являться тут, коли їхні терміни або датовані оплати стосуватимуться вибраного року.','<button class="btn primary" onclick="navigate(\'projects\')">Перейти до проектів</button>');
+    document.getElementById('dash-attention').innerHTML=emptyState('dashboard','Вітаємо в АрмаБуд!','Тут буде зведена аналітика по всіх проектах — кількість, доходи, виплати, податки й прибуток. Почніть зі створення першого проекту.','<button class="btn primary" onclick="navigate(\'projects\')">Перейти до проектів</button>');
     return;
   }
 
@@ -2516,8 +2489,8 @@ function renderDashboard(){
   let bpCount=0,bpRev=0,bpCosts=0;
   // Розбивка за типами {count, rev} — без БП
   const byType={};
-  currentProjects.forEach(p=>{
-    const pl=ArmabudYearAccounting.annualPnl(p,workYear);
+  state.projects.forEach(p=>{
+    const pl=calcPnl(p);
     if(p.type==='БП'){bpCount++;bpRev+=pl.rev;bpCosts+=pl.totalCosts;return;}
     tR+=pl.rev;tCosts+=pl.totalCosts;tAdv+=pl.adv;tRemain+=pl.remaining;tPaid+=pl.paid;tToPay+=pl.toPay;tTax+=pl.tax;tNet+=pl.net;
     const t=p.type||'—';
@@ -2557,15 +2530,15 @@ function renderDashboard(){
       ${extra}
     </div>`;
 
-  const cntAll=currentProjects.length;
-  const cntActive=currentProjects.filter(p=>(p.status||'active')==='active').length;
-  const cntDone=currentProjects.filter(p=>(p.status||'active')==='done').length;
-  const cntPause=currentProjects.filter(p=>(p.status||'active')==='pause').length;
-  const cntBP=currentProjects.filter(p=>p.type==='БП').length;
-  const cntAN=currentProjects.filter(p=>p.type==='АН').length;
-  const cntRP=currentProjects.filter(p=>p.type==='РП').length;
-  const cntKP=currentProjects.filter(p=>p.type==='КП').length;
-  const cntEP=currentProjects.filter(p=>p.type==='ЕП').length;
+  const cntAll=state.projects.length;
+  const cntActive=state.projects.filter(p=>(p.status||'active')==='active').length;
+  const cntDone=state.projects.filter(p=>(p.status||'active')==='done').length;
+  const cntPause=state.projects.filter(p=>(p.status||'active')==='pause').length;
+  const cntBP=state.projects.filter(p=>p.type==='БП').length;
+  const cntAN=state.projects.filter(p=>p.type==='АН').length;
+  const cntRP=state.projects.filter(p=>p.type==='РП').length;
+  const cntKP=state.projects.filter(p=>p.type==='КП').length;
+  const cntEP=state.projects.filter(p=>p.type==='ЕП').length;
   const cVsogo=card('var(--accent)','Всього проектів',cntAll,ic.proj,`
     <div class="metric-bd" style="display:flex;flex-direction:column;gap:3px">
       <div style="display:flex;flex-wrap:wrap;gap:4px 10px;margin-bottom:2px">
@@ -2582,20 +2555,19 @@ function renderDashboard(){
         ${cntEP?`<span class="bd-item"><span class="bd-dot" style="background:${TYPE_COLOR['ЕП']}"></span>ЕП<b>${cntEP}</b></span>`:''}
       </div>
     </div>`,false,'var(--green)');
-  const cDohid=card('#4a9eff','Надходження за рік',fmt(tR),ic.rev,bd(x=>x.rev,x=>fmt(x.rev)),false,'#4a9eff');
+  const cDohid=card('#4a9eff','Загальний дохід',fmt(tR),ic.rev,bd(x=>x.rev,x=>fmt(x.rev)),false,'#4a9eff');
   const costBase=tR-tTax;
   const costPct=costBase>0?Math.round(tCosts/costBase*100):0;
   const costPctColor=costPct>=100?'var(--red)':costPct>=80?'var(--amber)':'var(--green)';
-  const cVytraty=card('var(--text2)','Виплати виконавцям за рік',fmt(tCosts),ic.cost,
+  const cVytraty=card('var(--text2)','Витрати (план)',fmt(tCosts),ic.cost,
     `<div style="margin-top:5px"><span style="font-size:22px;color:${costPctColor};font-weight:700">${costPct}%</span><span style="font-size:11px;color:${costPctColor};font-weight:500;margin-left:5px;opacity:.85"> від доходу після податків</span></div>`);
   const cOtrymano=card('var(--purple)','Отримано від замовників',fmt(tAdv),ic.inbox,'',false,'var(--purple)');
   const cZalZam=card('#38bdf8','Залишок від замовника',fmt(tRemain),ic.wallet,'',false,'#38bdf8');
   const cOplacheno=card('var(--amber)','Оплачено виконавцям',fmt(tPaid),ic.paid,'',false,'var(--amber)');
   const cZalVyk=card(tToPay>0?'var(--red)':'var(--green)','Залишок виконавцям',fmt(tToPay),ic.owe,'',false,tToPay>0?'var(--red)':'var(--green)');
   const cPodatky=card('var(--amber)','Податки ЄП',fmt(tTax),ic.tax,'',false,'var(--amber)');
-  const incompleteNotice=yearIncomplete?'<div style="font-size:11px;color:var(--amber)">Неповні дати оплат</div>':'';
-  const cPrybutok=card(tNet>=0?'var(--green)':'var(--red)','Прибуток',yearIncomplete?'—':fmt(tNet),ic.profit,incompleteNotice,false,tNet>=0?'var(--green)':'var(--red)');
-  const cMarzha=card(tNet>=0?'var(--green)':'var(--red)','Маржа',yearIncomplete?'—':margin+'%',ic.margin,incompleteNotice,false,tNet>=0?'var(--green)':'var(--red)');
+  const cPrybutok=card(tNet>=0?'var(--green)':'var(--red)','Прибуток',fmt(tNet),ic.profit,'',false,tNet>=0?'var(--green)':'var(--red)');
+  const cMarzha=card(tNet>=0?'var(--green)':'var(--red)','Маржа',margin+'%',ic.margin,'',false,tNet>=0?'var(--green)':'var(--red)');
 
   // Нові KPI прогресу оплат
   const collectPct=tR>0?Math.round(tAdv/tR*100):0;
@@ -2642,7 +2614,7 @@ function renderDashboard(){
       '<div class="dash-col">'+cOtrymano+cZalZam+cCollect+'</div>'+
       '<div class="dash-col">'+cZalVyk+cOplacheno+cPayPct+'</div>'+
     '</div>';
-  document.getElementById('dash-attention').innerHTML=yearDataWarning();
+
   renderDashExtra();
   animateMetricCounts();
 }
@@ -2680,7 +2652,7 @@ function catColor(name){return'#4a9eff';}
 function renderAdminCosts(){
   const el=document.getElementById('admin-costs-content');if(!el)return;
   const imports=state.adminImports||{};
-  const curYear=workYear;
+  const curYear=new Date().getFullYear();
 
   // Підрахунок по місяцях
   const monthTotals={};   // {mKey: total}
@@ -3051,12 +3023,24 @@ function renderDashExtra(){
   if(!state.projects.length){el.innerHTML='';return;}
 
   // ── Річні показники для діаграм ──────────────────────────────────────
-  const curYear=workYear;
-  const yearProjectRev=yearProjects().filter(p=>p.type!=='БП').reduce((a,p)=>a+ArmabudYearAccounting.annualPnl(p,curYear).rev,0);
+  const curYear=new Date().getFullYear();
+  const yearProjectRev=(state.projects||[]).filter(p=>p.type!=='БП').reduce((a,p)=>{
+    const ep=p.expectedPaymentDate||p.deadline||'';
+    if(!ep.startsWith(curYear+'-')&&!ep.startsWith(curYear+'/'))return a;
+    return a+(+(p.revenue)||0);
+  },0);
   const yearInv=Object.entries(state.partnerInvestments||{}).filter(([k])=>k.startsWith(curYear+'-')).reduce((a,[,v])=>a+(+(v)||0),0);
   const yearAdminTotal=Object.entries(state.adminCosts||{}).filter(([k])=>k.startsWith(curYear+'-')).reduce((a,[,v])=>a+(+(v)||0),0);
-  const yearTax=yearProjects().filter(p=>p.type!=='БП').reduce((a,p)=>a+ArmabudYearAccounting.annualPnl(p,curYear).tax,0);
-  const yearProjectCosts=yearProjects().filter(p=>p.type!=='БП').reduce((a,p)=>a+ArmabudYearAccounting.annualPnl(p,curYear).paid,0);
+  const yearTax=(state.projects||[]).filter(p=>p.type!=='БП').reduce((a,p)=>{
+    const ep=p.expectedPaymentDate||p.deadline||'';
+    if(!ep.startsWith(curYear+'-')&&!ep.startsWith(curYear+'/'))return a;
+    return a+(calcPnl(p).tax||0);
+  },0);
+  const yearProjectCosts=(state.projects||[]).filter(p=>p.type!=='БП').reduce((a,p)=>{
+    const ep=p.expectedPaymentDate||p.deadline||'';
+    if(!ep.startsWith(curYear+'-')&&!ep.startsWith(curYear+'/'))return a;
+    return a+(p.sections||[]).reduce((s,sec)=>s+(+(sec.cost)||0),0);
+  },0);
   const yearTotalIncome=yearProjectRev+yearInv;
   const yearTotalExpenses=yearProjectCosts+yearAdminTotal+yearTax+yearInv;
 
@@ -3155,7 +3139,7 @@ function renderProjects(){
   }
   const fClient=(document.getElementById('proj-client-filter')||{}).value||'';
 
-  let ps=yearProjects();
+  let ps=state.projects;
   if(activeFilter!=='all')ps=ps.filter(p=>(p.status||'active')===activeFilter);
   if(activeTypeFilter!=='all')ps=ps.filter(p=>(p.type||'')===activeTypeFilter);
   if(fClient)ps=ps.filter(p=>(p.client||'')===fClient);
@@ -3164,7 +3148,7 @@ function renderProjects(){
     const s=q.toLowerCase();
     return(p.name||'').toLowerCase().includes(s)||(p.client||'').toLowerCase().includes(s)||(p.address||'').toLowerCase().includes(s);
   });
-  const total=yearProjects().length;
+  const total=state.projects.length;
   document.getElementById('projects-count').textContent=`${ps.length} з ${total} проект${total===1?'':'ів'}`;
 
   // індикатор активного фільтра
@@ -3176,23 +3160,21 @@ function renderProjects(){
 
   if(!ps.length){
     document.getElementById('projects-grid').innerHTML = state.projects.length
-    ? emptyState('search','Немає проєктів за '+workYear+' рік','Перевірте дати проєктів, виберіть інший рік або змініть фільтри.','<button class="btn sm" onclick="resetProjFilters()">Скинути фільтри</button>')
+      ? emptyState('search','Нічого не знайдено','За вашим пошуком чи фільтром немає проектів. Спробуйте змінити запит.','<button class="btn sm" onclick="resetProjFilters()">Скинути фільтри</button>')
       : emptyState('projects','Ще немає жодного проекту','Створіть перший проект — і він з’явиться тут із усією аналітикою по доходах, виплатах і прибутку.','<button class="btn primary" onclick="openModal(\'new-project\')">+ Створити перший проект</button>');
     return;
   }
 
   // зведення по відфільтрованому
   let sR=0,sN=0,sToPay=0,sTax=0;
-  ps.filter(p=>p.type!=='БП').forEach(p=>{const pl=ArmabudYearAccounting.annualPnl(p,workYear);sR+=pl.rev;sN+=pl.net;sToPay+=pl.toPay;sTax+=pl.tax;});
+  ps.forEach(p=>{const pl=calcPnl(p);sR+=pl.rev;sN+=pl.net;sToPay+=pl.toPay;sTax+=pl.tax;});
 
   document.getElementById('projects-grid').innerHTML=`
-  <div style="margin:8px 0;color:var(--text2);font-size:12px">${workYear}: фактичні датовані надходження та виплати. БП не входять у фінансові підсумки. <span style="opacity:.8">Статус проєкту показано поточний.</span></div>
-  ${yearDataWarning()}
   <div class="proj-summary">
     <div class="proj-chip"><span class="proj-chip-label">Проектів</span><span class="proj-chip-val">${ps.length}</span></div>
     <div class="proj-chip"><span class="proj-chip-label">Сумарний дохід</span><span class="proj-chip-val" style="color:#4a9eff">${fmt(sR)}</span></div>
     <div class="proj-chip"><span class="proj-chip-label">Всього податки</span><span class="proj-chip-val" style="color:var(--amber)">${fmt(sTax)}</span></div>
-    <div class="proj-chip"><span class="proj-chip-label">Прибуток</span><span class="proj-chip-val" style="color:var(--${sN>=0?'green':'red'})">${ps.some(p=>p.type!=='БП'&&ArmabudYearAccounting.missingDates(p).length)?'—':fmt(sN)}</span></div>
+    <div class="proj-chip"><span class="proj-chip-label">Прибуток</span><span class="proj-chip-val" style="color:var(--${sN>=0?'green':'red'})">${fmt(sN)}</span></div>
     <div class="proj-chip"><span class="proj-chip-label">До сплати виконавцям</span><span class="proj-chip-val" style="color:var(--${sToPay>0?'red':'green'})">${fmt(sToPay)}</span></div>
   </div>
   <div class="card">
@@ -3209,7 +3191,7 @@ function renderProjects(){
       <th>Маржа</th>
     </tr></thead>
     <tbody>${ps.map(p=>{
-      const pl=ArmabudYearAccounting.annualPnl(p,workYear);const mc=pl.net>=0?'green':'red';const incomplete=ArmabudYearAccounting.missingDates(p).length>0;
+      const pl=calcPnl(p);const mc=pl.net>=0?'green':'red';
       const payPct=pl.costs>0?Math.min(100,Math.round(pl.paid/pl.costs*100)):0;
       const od=p.deadline&&isOverdue(p.deadline)&&(p.status||'active')==='active';
       return`<tr onclick="navigate('detail','${p.id}')" style="cursor:pointer" class="${od?'overdue':''}">
@@ -3226,8 +3208,8 @@ function renderProjects(){
           <div class="mono" style="color:var(--amber)">${fmt(pl.paid)}</div>
           <div class="pay-bar" style="margin-top:4px;width:70px"><div class="pay-bar-fill ${payPct<100?'partial':''}" style="width:${payPct}%"></div></div>
         </td>
-        <td class="mono" style="color:var(--${mc});text-align:right">${incomplete?'—':fmt(pl.net)}</td>
-        <td><span class="badge ${mc}">${incomplete?'—':pl.margin+'%'}</span></td>
+        <td class="mono" style="color:var(--${mc});text-align:right">${fmt(pl.net)}</td>
+        <td><span class="badge ${mc}">${pl.margin}%</span></td>
       </tr>`;}).join('')}
     </tbody>
   </table></div>
@@ -3263,14 +3245,14 @@ function renderDetail(){
     Telegram</a>`);}
 
   // Кнопка задач проекту
-  const projTaskCount=(state.tasks||[]).filter(t=>t.pid===curPid&&(!t.deadline||ArmabudYearAccounting.yearOf(t.deadline)===workYear)).length;
+  const projTaskCount=(state.tasks||[]).filter(t=>t.pid===curPid).length;
   links.push(`<button onclick="toggleProjectTasks('${p.id}')" style="display:inline-flex;align-items:center;gap:7px;padding:8px 16px;border-radius:6px;background:var(--accent);color:#0a1628;font-size:13px;font-weight:700;font-family:var(--font);letter-spacing:.03em;border:none;cursor:pointer">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
     Задачі${projTaskCount>0?` (${projTaskCount})`:''}
   </button>`);  document.getElementById('detail-links').innerHTML=links.join('');
 
   // Панель задач проекту (прихована за замовчуванням)
-  const projTasks=(state.tasks||[]).filter(t=>t.pid===curPid&&(!t.deadline||ArmabudYearAccounting.yearOf(t.deadline)===workYear));
+  const projTasks=(state.tasks||[]).filter(t=>t.pid===curPid);
   const ptEl=document.getElementById('project-tasks-panel');
   if(ptEl){
     const PR_COLOR={urgent:'var(--red)',high:'var(--amber)',normal:'var(--text2)'};
@@ -3450,7 +3432,6 @@ function renderDetail(){
       const sc=s.status==='done'?'green':s.status==='progress'?'blue':'gray';
       const sl=s.status==='done'?'✓ Готово':s.status==='progress'?'● В роботі':'○ Не почато';
       const remain=(+(s.cost)||0)-(+(s.paid)||0);
-      const missingPay=Math.max(0,(+s.paid||0)-(s.payments||[]).reduce((sum,pay)=>sum+(+pay.amount||0),0));
       const payPct=s.cost>0?Math.min(100,Math.round((+(s.paid)||0)/(+(s.cost)||1)*100)):0;
       const od=s.deadline&&isOverdue(s.deadline)&&s.status!=='done';
       return`<tr class="${od?'overdue':''}">
@@ -3482,7 +3463,6 @@ function renderDetail(){
         <td><span class="badge ${sc}">${sl}</span></td>
         <td style="white-space:nowrap">
           <button class="btn sm success" onclick="openQuickPay(${i})" style="margin-bottom:4px;display:block">💳 Виплата</button>
-          ${missingPay>0.005?`<button class="btn sm" onclick="dateRecordedPayment(${i})" style="margin-bottom:4px;display:block;color:var(--amber)" title="Додати дату до раніше внесеної суми, не змінюючи її">📅 Датувати ${fmt(missingPay)}</button>`:''}
           <button class="btn sm" onclick="editSection(${i})" style="margin-right:4px">Ред.</button>
           <button class="btn sm danger" onclick="delSection(${i})">✕</button>
         </td>
@@ -3577,7 +3557,7 @@ function renderExecutors(){
   // Збираємо статистику по кожному
   const rows=state.executors.map(e=>{
     const d=getExStats(e.id);
-    const exTasks=(state.tasks||[]).filter(t=>t.executorId===e.id&&(!t.deadline||ArmabudYearAccounting.yearOf(t.deadline)===workYear));
+    const exTasks=(state.tasks||[]).filter(t=>t.executorId===e.id);
     const activeTasks=exTasks.filter(t=>(t.status||'todo')!=='done').length;
     const overdue=exTasks.filter(t=>t.deadline&&isOverdue(t.deadline)&&t.status!=='done').length;
     const shifts=exTasks.reduce((s,t)=>s+(t.shiftCount||0),0);
@@ -3671,12 +3651,12 @@ function renderExecutors(){
 function getExStats(eid){
   let cost=0,paid=0,sectionCount=0,projectCount=0;
   const projects=[];
-  yearProjects().forEach(p=>{
+  state.projects.forEach(p=>{
     const secs=(p.sections||[]).filter(s=>s.executorId===eid);
     if(secs.length){
       projectCount++;
       projects.push(p.id);
-      secs.forEach(s=>{cost+=+(s.cost)||0;paid+=(s.payments||[]).reduce((sum,pay)=>{const y=ArmabudYearAccounting.yearOf(pay.date);return sum+(y!==null&&y<=workYear?(+pay.amount||0):0);},0);sectionCount++;});
+      secs.forEach(s=>{cost+=+(s.cost)||0;paid+=+(s.paid)||0;sectionCount++;});
     }
   });
   return{cost,paid,sectionCount,projectCount,projects};
@@ -3853,7 +3833,7 @@ function renderWorkload(){
   // Збираємо активні розділи (не done) по виконавцях
   const wl={};
   state.executors.forEach(e=>{wl[e.id]={ex:e,active:[],done:[],overdue:[]};});
-  yearProjects().forEach(p=>{
+  state.projects.forEach(p=>{
     if((p.status||'active')==='archive')return;
     (p.sections||[]).forEach(s=>{
       if(!s.executorId||!wl[s.executorId])return;
@@ -4002,14 +3982,13 @@ function renderExecutorDetail(){
   // Збираємо всі розділи по проектах де є цей виконавець
   const rows=[];
   let totCost=0,totPaid=0;
-  yearProjects().forEach(p=>{
+  state.projects.forEach(p=>{
     (p.sections||[]).forEach((s,si)=>{
       if(s.executorId!==curExId)return;
-      const paidToYear=(s.payments||[]).reduce((sum,pay)=>{const y=ArmabudYearAccounting.yearOf(pay.date);return sum+(y!==null&&y<=workYear?(+pay.amount||0):0);},0);
-      const remain=(+(s.cost)||0)-paidToYear;
+      const remain=(+(s.cost)||0)-(+(s.paid)||0);
       totCost+=+(s.cost)||0;
-      totPaid+=paidToYear;
-      rows.push({p,s,si,remain,paidToYear});
+      totPaid+=+(s.paid)||0;
+      rows.push({p,s,si,remain});
     });
   });
   const totRemain=totCost-totPaid;
@@ -4022,7 +4001,7 @@ function renderExecutorDetail(){
     <div class="metric"><div class="metric-label">Проектів</div><div class="metric-value blue">${uniqueProjects}</div></div>
     <div class="metric"><div class="metric-label">Розділів</div><div class="metric-value blue">${rows.length}</div></div>
     <div class="metric"><div class="metric-label">Сума договорів</div><div class="metric-value">${fmt(totCost)}</div></div>
-    <div class="metric"><div class="metric-label">Виплачено до кінця ${workYear}</div><div class="metric-value amber">${fmt(totPaid)}</div></div>
+    <div class="metric"><div class="metric-label">Виплачено</div><div class="metric-value amber">${fmt(totPaid)}</div></div>
     <div class="metric"><div class="metric-label">Залишок до виплати</div><div class="metric-value ${totRemain>0?'red':'green'}">${fmt(totRemain)}</div></div>
     <div class="metric"><div class="metric-label">Виплачено %</div><div class="metric-value ${pct===100?'green':pct>0?'amber':'red'}">${pct}%</div></div>
   `;
@@ -4042,7 +4021,7 @@ function renderExecutorDetail(){
       prows.forEach((r,i)=>{
         const sc=r.s.status==='done'?'green':r.s.status==='progress'?'blue':'gray';
         const sl=r.s.status==='done'?'✓ Готово':r.s.status==='progress'?'● В роботі':'○ Не почато';
-        const payPct=r.s.cost>0?Math.min(100,Math.round(r.paidToYear/(+(r.s.cost)||1)*100)):0;
+        const payPct=r.s.cost>0?Math.min(100,Math.round((+(r.s.paid)||0)/(+(r.s.cost)||1)*100)):0;
         html+=`<tr>
           ${i===0?`<td rowspan="${prows.length}" style="border-right:1px solid var(--border);vertical-align:top;padding-top:14px">
             <div style="font-weight:600;cursor:pointer;color:var(--accent)" onclick="navigate('detail','${p.id}')">${p.name}</div>
@@ -4052,7 +4031,7 @@ function renderExecutorDetail(){
           <td><span class="badge ${sc}">${sl}</span></td>
           <td class="mono">${fmt(r.s.cost)}</td>
           <td>
-            <div class="mono" style="color:${r.paidToYear>0?'var(--amber)':'var(--text3)'}">${fmt(r.paidToYear)}</div>
+            <div class="mono" style="color:${+(r.s.paid||0)>0?'var(--amber)':'var(--text3)'}">${fmt(r.s.paid||0)}</div>
             ${r.s.cost>0?`<div class="pay-bar" style="margin-top:4px"><div class="pay-bar-fill ${payPct<100?'partial':''}" style="width:${payPct}%"></div></div>`:''}
           </td>
           <td class="mono" style="color:${r.remain>0?'var(--red)':'var(--green)'}">${fmt(r.remain)}</td>
@@ -4068,7 +4047,7 @@ function renderExecutorDetail(){
   const allPayments=[];
   rows.forEach(r=>{
     (r.s.payments||[]).forEach(pay=>{
-      if(ArmabudYearAccounting.yearOf(pay.date)===workYear)allPayments.push({...pay,project:r.p.name,section:r.s.name});
+      allPayments.push({...pay,project:r.p.name,section:r.s.name});
     });
   });
   allPayments.sort((a,b)=>a.date<b.date?1:-1);
@@ -4561,7 +4540,7 @@ function saveSection(){
     note:document.getElementById('sec-note').value};
   if(!p.sections)p.sections=[];
   const idx=document.getElementById('edit-section-idx').value;
-  if(idx!=='')p.sections[+idx]={...p.sections[+idx],...data};else p.sections.push(data);
+  if(idx!=='')p.sections[+idx]=data;else p.sections.push(data);
   save();closeModal();renderDetail();
 }
 
@@ -4582,25 +4561,6 @@ function editSection(i){
 }
 
 function delSection(i){const p=state.projects.find(x=>x.id===curPid);p.sections.splice(i,1);save();renderDetail();}
-
-function dateRecordedPayment(i){
-  if(READONLY)return;
-  const p=state.projects.find(x=>x.id===curPid), s=p&&p.sections&&p.sections[i];
-  if(!s)return;
-  const missing=Math.max(0,(+s.paid||0)-(s.payments||[]).reduce((sum,pay)=>sum+(+pay.amount||0),0));
-  if(missing<=0.005){alert('Немає суми без датованого запису.');return;}
-  const value=prompt('Уже сплачено без запису дати: '+fmt(missing)+'. Вкажіть суму, до якої додаєте дату:',String(missing));
-  if(value===null)return;
-  const amount=Number(value.trim().replace(/\s/g,'').replace(',','.'));
-  if(!Number.isFinite(amount)||amount<=0||amount>missing+0.005){alert('Вкажіть додатну суму не більшу за суму без дати.');return;}
-  const date=prompt('Вкажіть фактичну дату виплати у форматі РРРР-ММ-ДД:');
-  if(date===null)return;
-  const parsed=/^\d{4}-\d{2}-\d{2}$/.test(date)?new Date(date+'T00:00:00Z'):null;
-  if(!parsed||!Number.isFinite(parsed.getTime())||parsed.toISOString().slice(0,10)!==date){alert('Некоректна дата. Вкажіть дату у форматі РРРР-ММ-ДД.');return;}
-  if(!s.payments)s.payments=[];
-  s.payments.push({date,amount,note:'Дата уточнена для раніше записаної виплати'});
-  save();renderDetail();
-}
 
 // ── QUICK PAY ──
 function openQuickPay(i){
@@ -4718,7 +4678,7 @@ function setTaskSort(s){
 }
 
 function renderTasksPage(){
-  var allTasks = (state.tasks || []).filter(function(t){return !t.deadline||ArmabudYearAccounting.yearOf(t.deadline)===workYear;});
+  var allTasks = state.tasks || [];
 
   // Fill project filter
   var pSel = document.getElementById('tasks-filter-proj');
@@ -5490,18 +5450,16 @@ function pdfCard(label,value,color){
   return '<div class="rep-card" style="border-top-color:'+color+'"><div class="rep-card-l">'+label+'</div><div class="rep-card-v" style="color:'+color+'">'+value+'</div></div>';
 }
 function exportDashboardPdf(){
-  const projects=yearProjects();
-  if(!projects.length){alert('Немає даних для звіту');return;}
-  const incomplete=projects.some(p=>p.type!=='БП'&&ArmabudYearAccounting.missingDates(p).length);
+  if(!state.projects.length){alert('Немає даних для звіту');return;}
   let tR=0,tTax=0,tCosts=0,tPaid=0,tNet=0,tAdv=0,tToPay=0,tRemain=0;
-  projects.filter(p=>p.type!=='БП').forEach(p=>{const pl=ArmabudYearAccounting.annualPnl(p,workYear);tR+=pl.rev;tTax+=pl.tax;tCosts+=pl.totalCosts;tPaid+=pl.paid;tNet+=pl.net;tAdv+=pl.adv;tToPay+=pl.toPay;tRemain+=pl.remaining;});
+  state.projects.forEach(p=>{const pl=calcPnl(p);tR+=pl.rev;tTax+=pl.tax;tCosts+=pl.totalCosts;tPaid+=pl.paid;tNet+=pl.net;tAdv+=pl.adv;tToPay+=pl.toPay;tRemain+=pl.remaining;});
   const margin=tR>0?Math.round(tNet/tR*100):0;
   const collectPct=tR>0?Math.round(tAdv/tR*100):0;
   const payPct=(tPaid+tToPay)>0?Math.round(tPaid/(tPaid+tToPay)*100):0;
-  const cnt=projects.length;
-  const sActive=projects.filter(p=>(p.status||'active')==='active').length;
-  const sDone=projects.filter(p=>(p.status||'active')==='done').length;
-  const sPause=projects.filter(p=>(p.status||'active')==='pause').length;
+  const cnt=state.projects.length;
+  const sActive=state.projects.filter(p=>(p.status||'active')==='active').length;
+  const sDone=state.projects.filter(p=>(p.status||'active')==='done').length;
+  const sPause=state.projects.filter(p=>(p.status||'active')==='pause').length;
   const cards=
     pdfCard('Всього проектів',cnt+'',  '#13294b')+
     pdfCard('Активні',sActive+'',      '#2563eb')+
@@ -5510,8 +5468,8 @@ function exportDashboardPdf(){
     pdfCard('Загальний дохід',fmt(tR), '#2563eb')+
     pdfCard('Податки ЄП',fmt(tTax),    '#dc2626')+
     pdfCard('Витрати',fmt(tCosts),     '#d97706')+
-    pdfCard('Прибуток',incomplete?'Неповні дати':fmt(tNet),      '#16a34a')+
-    pdfCard('Маржа',incomplete?'—':margin+'%',        '#16a34a')+
+    pdfCard('Прибуток',fmt(tNet),      '#16a34a')+
+    pdfCard('Маржа',margin+'%',        '#16a34a')+
     pdfCard('Отримано від замовників',fmt(tAdv),'#0ea5e9')+
     pdfCard('Залишок від замовника',fmt(tRemain),'#d97706')+
     pdfCard('Оплачено виконавцям',fmt(tPaid),'#16a34a')+
@@ -5519,39 +5477,35 @@ function exportDashboardPdf(){
     pdfCard('Зібрано з замовників',collectPct+'%','#0ea5e9')+
     pdfCard('Виплачено виконавцям',payPct+'%','#d97706');
   let rows='';
-  projects.filter(p=>p.type!=='БП').forEach(p=>{
-    const pl=ArmabudYearAccounting.annualPnl(p,workYear);const st=PDF_PST[p.status||'active']||PDF_PST.active;
+  state.projects.forEach(p=>{
+    const pl=calcPnl(p);const st=PDF_PST[p.status||'active']||PDF_PST.active;
     rows+='<tr><td>'+(p.name||'')+'</td><td><span class="pill" style="background:'+st.c+'">'+st.l+'</span></td><td>'+(p.deadline||'—')+'</td>'+
-      '<td class="num">'+fmt(pl.rev)+'</td><td class="num '+(pl.net>=0?'pos':'neg')+'">'+(ArmabudYearAccounting.missingDates(p).length?'—':fmt(pl.net))+'</td><td class="num">'+(ArmabudYearAccounting.missingDates(p).length?'—':pl.margin+'%')+'</td><td class="num">'+fmt(pl.adv)+'</td><td class="num">'+fmt(pl.toPay)+'</td></tr>';
+      '<td class="num">'+fmt(pl.rev)+'</td><td class="num '+(pl.net>=0?'pos':'neg')+'">'+fmt(pl.net)+'</td><td class="num">'+pl.margin+'%</td><td class="num">'+fmt(pl.adv)+'</td><td class="num">'+fmt(pl.toPay)+'</td></tr>';
   });
-  rows+='<tr class="total"><td>РАЗОМ</td><td></td><td></td><td class="num">'+fmt(tR)+'</td><td class="num">'+(incomplete?'—':fmt(tNet))+'</td><td class="num">'+(incomplete?'—':margin+'%')+'</td><td class="num">'+fmt(tAdv)+'</td><td class="num">'+fmt(tToPay)+'</td></tr>';
+  rows+='<tr class="total"><td>РАЗОМ</td><td></td><td></td><td class="num">'+fmt(tR)+'</td><td class="num">'+fmt(tNet)+'</td><td class="num">'+margin+'%</td><td class="num">'+fmt(tAdv)+'</td><td class="num">'+fmt(tToPay)+'</td></tr>';
   const table='<h3>Проекти</h3><table><thead><tr><th>Проект</th><th>Статус</th><th>Дедлайн</th><th class="num">Дохід</th><th class="num">Прибуток</th><th class="num">Маржа</th><th class="num">Отримано</th><th class="num">До виплати</th></tr></thead><tbody>'+rows+'</tbody></table>';
   const inner=pdfHead('Зведений звіт')+'<div class="rep-title">Зведена аналітика по проектах</div><div class="rep-cards">'+cards+'</div>'+table+'<div class="rep-foot">Сформовано в системі АрмаБуд Проджект</div>';
   openPrint('АрмаБуд — Зведений звіт',inner);
 }
 function exportProjectsPdf(){
-  const projects=yearProjects();
-  if(!projects.length){alert('Немає проектів для звіту');return;}
-  const incomplete=projects.some(p=>p.type!=='БП'&&ArmabudYearAccounting.missingDates(p).length);
+  if(!state.projects.length){alert('Немає проектів для звіту');return;}
   let tR=0,tTax=0,tCosts=0,tPaid=0,tNet=0,tToPay=0;
   let rows='';
-  projects.forEach(p=>{
-    const pl=ArmabudYearAccounting.annualPnl(p,workYear);const st=PDF_PST[p.status||'active']||PDF_PST.active;
-    if(p.type!=='БП'){
+  state.projects.forEach(p=>{
+    const pl=calcPnl(p);const st=PDF_PST[p.status||'active']||PDF_PST.active;
     tR+=pl.rev;tTax+=pl.tax;tCosts+=pl.totalCosts;tPaid+=pl.paid;tNet+=pl.net;tToPay+=pl.toPay;
-    }
     rows+='<tr><td><b>'+(p.name||'')+'</b>'+(p.client?'<br><span style="color:#6b7280;font-size:10px">'+p.client+'</span>':'')+'</td>'+
       '<td><span class="pill" style="background:'+st.c+'">'+st.l+'</span></td><td>'+(p.deadline||'—')+'</td>'+
       '<td class="num">'+fmt(pl.rev)+'</td><td class="num">'+fmt(pl.totalCosts)+'</td><td class="num">'+fmt(pl.tax)+'</td>'+
-      '<td class="num">'+fmt(pl.paid)+'</td><td class="num '+(pl.net>=0?'pos':'neg')+'">'+(ArmabudYearAccounting.missingDates(p).length?'—':fmt(pl.net))+'</td><td class="num">'+(ArmabudYearAccounting.missingDates(p).length?'—':pl.margin+'%')+'</td></tr>';
+      '<td class="num">'+fmt(pl.paid)+'</td><td class="num '+(pl.net>=0?'pos':'neg')+'">'+fmt(pl.net)+'</td><td class="num">'+pl.margin+'%</td></tr>';
   });
   const margin=tR>0?Math.round(tNet/tR*100):0;
-  rows+='<tr class="total"><td>РАЗОМ без БП</td><td></td><td></td><td class="num">'+fmt(tR)+'</td><td class="num">'+fmt(tCosts)+'</td><td class="num">'+fmt(tTax)+'</td><td class="num">'+fmt(tPaid)+'</td><td class="num">'+(incomplete?'—':fmt(tNet))+'</td><td class="num">'+(incomplete?'—':margin+'%')+'</td></tr>';
+  rows+='<tr class="total"><td>РАЗОМ ('+state.projects.length+')</td><td></td><td></td><td class="num">'+fmt(tR)+'</td><td class="num">'+fmt(tCosts)+'</td><td class="num">'+fmt(tTax)+'</td><td class="num">'+fmt(tPaid)+'</td><td class="num">'+fmt(tNet)+'</td><td class="num">'+margin+'%</td></tr>';
   const cards=
-    pdfCard('Проектів',projects.length+'','#13294b')+
+    pdfCard('Проектів',state.projects.length+'','#13294b')+
     pdfCard('Сумарний дохід',fmt(tR),'#2563eb')+
     pdfCard('Податки ЄП',fmt(tTax),'#dc2626')+
-    pdfCard('Прибуток',incomplete?'Неповні дати':fmt(tNet),'#16a34a')+
+    pdfCard('Прибуток',fmt(tNet),'#16a34a')+
     pdfCard('До виплати виконавцям',fmt(tToPay),'#d97706');
   const table='<table><thead><tr><th>Проект / Замовник</th><th>Статус</th><th>Дедлайн</th><th class="num">Дохід</th><th class="num">Витрати</th><th class="num">Податки</th><th class="num">Виплачено</th><th class="num">Прибуток</th><th class="num">Маржа</th></tr></thead><tbody>'+rows+'</tbody></table>';
   const inner=pdfHead('Звіт по проектах')+'<div class="rep-title">Проекти</div><div class="rep-cards" style="grid-template-columns:repeat(5,1fr)">'+cards+'</div>'+table+'<div class="rep-foot">Сформовано в системі АрмаБуд Проджект</div>';
@@ -5561,12 +5515,11 @@ function exportProjectsPdf(){
 // ── ЕКОНОМІКА (PDF) ──
 function exportEconomicsPdf(){
   if(!state.projects.length){alert('Немає даних для звіту');return;}
-  const curYear=workYear;
+  const curYear=new Date().getFullYear();
   const MON_UA=['Січень','Лютий','Березень','Квітень','Травень','Червень','Липень','Серпень','Вересень','Жовтень','Листопад','Грудень'];
   const MON_S=['Січ','Лют','Бер','Кві','Тра','Чер','Лип','Сер','Вер','Жов','Лис','Гру'];
-  const pls=yearProjects().filter(p=>p.type!=='БП').map(p=>({p,pl:ArmabudYearAccounting.annualPnl(p,workYear)}));
-  const bpProjects=yearProjects().filter(p=>p.type==='БП');
-  const incomplete=pls.some(x=>ArmabudYearAccounting.missingDates(x.p).length);
+  const pls=state.projects.filter(p=>p.type!=='БП').map(p=>({p,pl:calcPnl(p)}));
+  const bpProjects=state.projects.filter(p=>p.type==='БП');
 
   // ── 1. Загальні KPI ──────────────────────────────────────────────────
   const tR=pls.reduce((a,x)=>a+x.pl.rev,0);
@@ -5577,8 +5530,8 @@ function exportEconomicsPdf(){
   const tPaid=pls.reduce((a,x)=>a+x.pl.paid,0);
   const tToPay=pls.reduce((a,x)=>a+x.pl.toPay,0);
   const tRemain=pls.reduce((a,x)=>a+x.pl.remaining,0);
-  const totalAdmin=yearTotal(state.adminCosts);
-  const totalInv=yearTotal(state.partnerInvestments);
+  const totalAdmin=Object.values(state.adminCosts||{}).reduce((a,v)=>a+(+v||0),0);
+  const totalInv=Object.values(state.partnerInvestments||{}).reduce((a,v)=>a+(+v||0),0);
   const netAfterAdmin=tNet-totalAdmin;
   const margin=tR>0?Math.round(tNet/tR*100):0;
   const costBase=tR-tTax;
@@ -5586,13 +5539,13 @@ function exportEconomicsPdf(){
 
   const kpiCards=
     pdfCard('Загальний дохід',fmt(tR),'#2563eb')+
-    pdfCard('Виплати за рік (відомі)',fmt(tCosts),'#d97706')+
-    pdfCard('Прибуток',incomplete?'Неповні дати':fmt(tNet),'#16a34a')+
-    pdfCard('Маржа',incomplete?'—':margin+'%','#16a34a')+
+    pdfCard('Витрати (план)',fmt(tCosts)+'<br><small style="font-size:10px;color:#d97706">'+costPct+'% від доходу після податків</small>','#d97706')+
+    pdfCard('Прибуток',fmt(tNet),'#16a34a')+
+    pdfCard('Маржа',margin+'%','#16a34a')+
     pdfCard('Податки ЄП',fmt(tTax),'#dc2626')+
     pdfCard('Адмінвитрати '+curYear,fmt(totalAdmin),'#7c3aed')+
     pdfCard('Інвестиції '+curYear,fmt(totalInv),'#d97706')+
-    pdfCard('Баланс',incomplete?'Неповні дати':fmt(netAfterAdmin),netAfterAdmin>=0?'#16a34a':'#dc2626')+
+    pdfCard('Баланс',fmt(netAfterAdmin),netAfterAdmin>=0?'#16a34a':'#dc2626')+
     pdfCard('Отримано від замовників',fmt(tAdv),'#0ea5e9')+
     pdfCard('Залишок від замовника',fmt(tRemain),'#d97706')+
     pdfCard('Оплачено виконавцям',fmt(tPaid),'#16a34a')+
@@ -5611,13 +5564,13 @@ function exportEconomicsPdf(){
       '<td class="num">'+fmt(pl.tax)+'</td>'+
       '<td class="num">'+fmt(pl.adv)+'</td>'+
       '<td class="num">'+fmt(pl.remaining)+'</td>'+
-      '<td class="num '+(pl.net>=0?'pos':'neg')+'">'+(ArmabudYearAccounting.missingDates(p).length?'—':fmt(pl.net))+'</td>'+
-      '<td class="num">'+(ArmabudYearAccounting.missingDates(p).length?'—':pl.margin+'%')+'</td></tr>';
+      '<td class="num '+(pl.net>=0?'pos':'neg')+'">'+fmt(pl.net)+'</td>'+
+      '<td class="num">'+pl.margin+'%</td></tr>';
   });
   projRows+='<tr class="total"><td colspan="4">РАЗОМ ('+pls.length+')</td>'+
     '<td class="num">'+fmt(tR)+'</td><td class="num">'+fmt(tCosts)+'</td><td class="num">'+fmt(tTax)+'</td>'+
     '<td class="num">'+fmt(tAdv)+'</td><td class="num">'+fmt(tRemain)+'</td>'+
-    '<td class="num '+(tNet>=0?'pos':'neg')+'">'+(incomplete?'—':fmt(tNet))+'</td><td class="num">'+(incomplete?'—':margin+'%')+'</td></tr>';
+    '<td class="num '+(tNet>=0?'pos':'neg')+'">'+fmt(tNet)+'</td><td class="num">'+margin+'%</td></tr>';
   const projTable='<h3>Проекти (без БП)</h3><table style="font-size:10px"><thead><tr>'+
     '<th>Проект / Замовник</th><th>Статус</th><th>Тип</th><th>Дата оплати</th>'+
     '<th class="num">Дохід</th><th class="num">Витрати</th><th class="num">Податки</th>'+
@@ -5628,9 +5581,9 @@ function exportEconomicsPdf(){
   let bpSection='';
   if(bpProjects.length){
     let bpRows='';
-    const bpTotRev=bpProjects.reduce((a,p)=>a+ArmabudYearAccounting.annualPnl(p,workYear).rev,0);
-    const bpTotCost=bpProjects.reduce((a,p)=>a+ArmabudYearAccounting.annualPnl(p,workYear).totalCosts,0);
-    bpProjects.forEach(p=>{const pl=ArmabudYearAccounting.annualPnl(p,workYear);const st=PDF_PST[p.status||'active']||PDF_PST.active;
+    const bpTotRev=bpProjects.reduce((a,p)=>a+calcPnl(p).rev,0);
+    const bpTotCost=bpProjects.reduce((a,p)=>a+calcPnl(p).totalCosts,0);
+    bpProjects.forEach(p=>{const pl=calcPnl(p);const st=PDF_PST[p.status||'active']||PDF_PST.active;
       bpRows+='<tr><td><b>'+(p.name||'')+'</b>'+(p.client?'<br><span style="color:#6b7280;font-size:10px">'+p.client+'</span>':'')+'</td>'+
         '<td><span class="pill" style="background:'+st.c+'">'+st.l+'</span></td>'+
         '<td>'+(p.deadline||'—')+'</td>'+
@@ -5696,7 +5649,7 @@ function exportEconomicsPdf(){
   const yearExp=yearRows.reduce((a,r)=>a+r['Виплати'],0);
   const yearAdminTotal=Object.entries(state.adminCosts||{}).filter(([k])=>k.startsWith(curYear+'-')).reduce((a,[,v])=>a+(+(v)||0),0);
   const yearProjectCosts=yearExp-yearAdminTotal;
-  const yearTax=yearRows.reduce((sum,row)=>sum+(row['Податки']||0),0);
+  const yearTax=pls.reduce((a,x)=>{const ep=x.p.expectedPaymentDate||x.p.deadline||'';return ep.startsWith(curYear+'-')?a+(x.pl.tax||0):a;},0);
   const yearTotalIncome=yearProjectRev+yearInv;
   const yearTotalExpenses=yearExp+yearInv+yearTax;
   const yearBalance=yearProjectRev-yearExp-yearTax;
@@ -5713,7 +5666,7 @@ function exportEconomicsPdf(){
       '<br><small style="font-size:10px;color:#d97706">податки: '+fmt(yearTax)+'</small>'+
       '<br><small style="font-size:10px;color:#d97706">поверн. інвест.: '+fmt(yearInv)+'</small>',
       '#d97706')+
-    pdfCard('⚖️ Прогноз балансу '+curYear,incomplete?'Неповні дати':fmt(yearBalance),yearBalance>=0?'#16a34a':'#dc2626')+
+    pdfCard('⚖️ Річний баланс '+curYear,fmt(yearBalance),yearBalance>=0?'#16a34a':'#dc2626')+
     '</div>';
 
   const defSection=negMonths.length
@@ -5725,7 +5678,7 @@ function exportEconomicsPdf(){
   // ── 7. Гант (терміни договорів) ──────────────────────────────────────
   const now=new Date();
   const todayStr=now.toISOString().slice(0,10);
-  const gProjs=yearProjects().map(p=>({...p,_end:p.deadline||p.expectedPaymentDate})).filter(p=>p._end).sort((a,b)=>a._end<b._end?-1:1);
+  const gProjs=[...state.projects].map(p=>({...p,_end:p.deadline||p.expectedPaymentDate})).filter(p=>p._end).sort((a,b)=>a._end<b._end?-1:1);
   let gantRows='';
   gProjs.forEach(p=>{
     const end=p._end||'';
