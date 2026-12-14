@@ -1,5 +1,5 @@
-const CACHE_NAME = 'armabud-shell-v1';
-const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './logo.png'];
+const CACHE_NAME = 'armabud-shell-v2';
+const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './logo.png', './workspace-years.js'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)));
@@ -22,6 +22,6 @@ self.addEventListener('fetch', event => {
         caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
       }
       return response;
-    }).catch(() => caches.match(event.request).then(cached => cached || caches.match('./index.html')))
+    }).catch(() => caches.match(event.request).then(cached => cached || (event.request.mode === 'navigate' ? caches.match('./index.html') : Response.error())))
   );
 });

@@ -1,0 +1,17 @@
+'use strict';
+const assert = require('node:assert/strict');
+const years = require('../workspace-years.js');
+const old = {projects:[{id:'old'}],executors:[{id:'e',name:'Ірина'}],tasks:[{id:'t'}]};
+const fresh=years.makeEmptyWorkspace(old.executors);
+assert.equal(years.storagePath(2026),'/data.json');
+assert.equal(years.storagePath(2027),'/yearWorkspaces/2027.json');
+assert.throws(()=>years.storagePath(2025));
+assert.deepEqual(fresh.projects,[]);
+assert.deepEqual(fresh.tasks,[]);
+assert.deepEqual(fresh.executors,old.executors);
+fresh.executors[0].name='Новий запис';
+assert.equal(old.executors[0].name,'Ірина');
+assert.equal('executors' in years.withoutSharedExecutors(fresh),false);
+assert.deepEqual(years.attachSharedExecutors({projects:[{id:'new'}]},old.executors).projects,[{id:'new'}]);
+assert.deepEqual(old.projects,[{id:'old'}]);
+console.log('Workspace isolation checks passed');

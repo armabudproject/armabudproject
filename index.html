@@ -557,6 +557,7 @@ th.sortable.sorted .sort-arrow{opacity:1;color:var(--accent)}
       <div class="logo-sub">project manager v4.0</div>
     </div>
   </div>
+  <div style="padding:8px 14px 12px"><label for="work-year" style="display:block;font-size:11px;color:var(--text2);margin-bottom:5px">Робочий рік</label><select id="work-year" class="form-input" onchange="switchWorkspaceYear(this.value)" aria-label="Робочий рік"><option value="2026">2026</option><option value="2027">2027</option></select></div>
   <nav class="sidebar-nav">
     <div class="nav-label">Головне</div>
     <button class="nav-item active" onclick="navigate(&#39;dashboard&#39;)" id="nav-dashboard">
@@ -1227,6 +1228,7 @@ th.sortable.sorted .sort-arrow{opacity:1;color:var(--accent)}
 
 <div id="print-area"></div>
 
+<script src="workspace-years.js"></script>
 <script>
 // ── РЕЖИМ ДОСТУПУ ── (true = тільки перегляд: без створення/редагування/видалення)
 var READONLY=new URLSearchParams(location.search).get('view')==='readonly';
@@ -1323,6 +1325,53 @@ const LS='armabudproject_v2';
 let state={projects:[],executors:[],tasks:[]};
 let curPid=null;
 let fbSaveTimer=null;
+let workspaceYear=new Date().getFullYear()>=2027?2027:2026;
+let workspaceETag=null;
+let executorETag=null;
+let executorSnapshot='[]';
+let workspaceRevision=0;
+let workspaceSavedRevision=0;
+let workspaceSavePromise=null;
+let workspaceSwitching=false;
+function defaultWorkspaceDate(){const now=new Date();return now.getFullYear()===workspaceYear?now.toISOString().slice(0,10):'';}
+function workspaceLocalKey(year){return year===2026?LS:LS+'_year_'+year;}
+function normalizeWorkspace(data){
+  const next=data&&typeof data==='object'?data:{};
+  ['executors','projects','tasks','plans','tenders'].forEach(key=>{if(!Array.isArray(next[key]))next[key]=[];});
+  return next;
+}
+async function firebaseRead(path){
+  const response=await fetch(FB_URL+path,{headers:{'X-Firebase-ETag':'true'},cache:'no-store'});
+  if(!response.ok)throw new Error('Помилка читання бази');
+  const etag=response.headers.get('ETag');
+  if(!etag)throw new Error('Неможливо перевірити версію даних');
+  return {data:await response.json(),etag};
+}
+function firebaseCanonical(value){
+  if(value==null)return null;
+  if(Array.isArray(value)){
+    const items=value.map(firebaseCanonical);
+    return items.every(item=>item===null)?null:items;
+  }
+  if(typeof value==='object'){
+    const result={};
+    Object.keys(value).sort().forEach(key=>{const item=firebaseCanonical(value[key]);if(item!==null)result[key]=item;});
+    return Object.keys(result).length?result:null;
+  }
+  return value;
+}
+async function firebaseWrite(path,data,etag){
+  if(!etag)throw new Error('Немає підтвердженої версії даних');
+  const response=await fetch(FB_URL+path,{method:'PUT',headers:{'Content-Type':'application/json','if-match':etag},body:JSON.stringify(data)});
+  if(response.status===412)throw new Error('Дані змінено в іншій вкладці. Збережіть резервну копію та перезавантажте сторінку.');
+  if(!response.ok)throw new Error('Помилка збереження бази');
+  // Firebase does not return a fresh ETag on successful conditional PUT.
+  // Read back and verify the saved value before accepting its new version.
+  const written=await response.json();
+  const current=await firebaseRead(path);
+  if(JSON.stringify(firebaseCanonical(written))!==JSON.stringify(firebaseCanonical(current.data)))throw new Error('Дані змінилися після збереження. Збережіть резерв JSON та перезавантажте сторінку.');
+  return current.etag;
+}
 
 // Показуємо статус синхронізації
 function showSyncStatus(msg,color){
@@ -1334,31 +1383,91 @@ function showSyncStatus(msg,color){
 
 async function load(){
   showSyncStatus('⟳ Завантаження...','var(--accent)');
+  const localKey=workspaceLocalKey(workspaceYear);
   try{
-    const r=await fetch(FB_URL+'/data.json');
-    if(r.ok){
-      const data=await r.json();
-      if(data){
-        state=data;
-        if(!state.executors)state.executors=[];
-        if(!state.projects)state.projects=[];
-        if(!state.tasks)state.tasks=[];
-        if(!state.plans)state.plans=[];
-        if(!state.tenders)state.tenders=[];
-        showSyncStatus('✓ Синхронізовано','var(--green)');
-        return;
-      }
+    if(localStorage.getItem(localKey+'_dirty')==='1'){
+      const local=localStorage.getItem(localKey);
+      if(local){state=normalizeWorkspace(JSON.parse(local));workspaceETag=localStorage.getItem(localKey+'_etag');executorETag=localStorage.getItem(localKey+'_executor_etag');executorSnapshot=localStorage.getItem(localKey+'_executor_snapshot')||'[]';workspaceRevision=1;workspaceSavedRevision=0;showSyncStatus('⚠ Є незбережені локальні зміни. Збережіть резерв JSON.','var(--red)');return true;}
     }
   }catch(e){}
+  try{
+    const work=await firebaseRead(ArmabudWorkspaces.storagePath(workspaceYear));
+    let next=work.data;
+    if(workspaceYear===2026&&!next)throw new Error('Дані 2026 року не знайдені');
+    if(workspaceYear!==2026){
+      const shared=await firebaseRead('/data/executors.json');
+      executorETag=shared.etag;
+      next=ArmabudWorkspaces.attachSharedExecutors(next||ArmabudWorkspaces.makeEmptyWorkspace([]),shared.data);
+    }
+    state=normalizeWorkspace(next);
+    workspaceETag=work.etag;
+    executorSnapshot=JSON.stringify(state.executors);
+    workspaceRevision=workspaceSavedRevision=0;
+    localStorage.setItem(localKey,JSON.stringify(state));
+    localStorage.setItem(localKey+'_etag',workspaceETag);
+    if(executorETag)localStorage.setItem(localKey+'_executor_etag',executorETag);
+    localStorage.setItem(localKey+'_executor_snapshot',executorSnapshot);
+    showSyncStatus('✓ Синхронізовано','var(--green)');
+    return true;
+  }catch(e){workspaceETag=null;executorETag=null;}
   // Якщо Firebase недоступний — завантажуємо з localStorage
-  try{const r=localStorage.getItem(LS);if(r)state=JSON.parse(r);}catch(e){}
-  if(!state.executors)state.executors=[];
-  if(!state.projects)state.projects=[];
-  if(!state.tasks)state.tasks=[];
-        if(!state.plans)state.plans=[];
-  if(!state.tenders)state.tenders=[];
-  showSyncStatus('⚠ Офлайн режим','var(--amber)');
+  try{const r=localStorage.getItem(workspaceLocalKey(workspaceYear));state=normalizeWorkspace(r?JSON.parse(r):{});}catch(e){state=normalizeWorkspace({});}
+  executorSnapshot=JSON.stringify(state.executors);
+  workspaceRevision=workspaceSavedRevision=0;
+  showSyncStatus('⚠ Офлайн: зміни лише на цьому пристрої','var(--amber)');
+  return false;
 }
+
+async function flushWorkspace(){
+  clearTimeout(fbSaveTimer);fbSaveTimer=null;
+  if(workspaceSavePromise){const ok=await workspaceSavePromise;return ok?flushWorkspace():false;}
+  if(workspaceRevision===workspaceSavedRevision)return true;
+  if(!workspaceETag){showSyncStatus('⚠ Немає зв’язку: збережено лише локально','var(--amber)');return false;}
+  const year=workspaceYear,revision=workspaceRevision,snapshot=JSON.parse(JSON.stringify(state));
+  workspaceSavePromise=(async()=>{
+    try{
+      if(year!==2026&&JSON.stringify(snapshot.executors)!==executorSnapshot){
+        executorETag=await firebaseWrite('/data/executors.json',snapshot.executors,executorETag);
+        executorSnapshot=JSON.stringify(snapshot.executors);
+        localStorage.setItem(workspaceLocalKey(year)+'_executor_etag',executorETag);
+        localStorage.setItem(workspaceLocalKey(year)+'_executor_snapshot',executorSnapshot);
+      }
+      workspaceETag=await firebaseWrite(ArmabudWorkspaces.storagePath(year),year===2026?snapshot:ArmabudWorkspaces.withoutSharedExecutors(snapshot),workspaceETag);
+      localStorage.setItem(workspaceLocalKey(year)+'_etag',workspaceETag);
+      workspaceSavedRevision=revision;
+      if(workspaceRevision===workspaceSavedRevision)localStorage.removeItem(workspaceLocalKey(year)+'_dirty');
+      showSyncStatus('✓ Збережено','var(--green)');return true;
+    }catch(e){showSyncStatus('⚠ '+e.message,'var(--red)');return false;}
+  })();
+  const ok=await workspaceSavePromise;workspaceSavePromise=null;
+  if(ok&&workspaceRevision!==workspaceSavedRevision)return flushWorkspace();
+  return ok;
+}
+async function switchWorkspaceYear(value){
+  const year=Number(value),select=document.getElementById('work-year');
+  if(workspaceSwitching||![2026,2027].includes(year)){select.value=String(workspaceYear);return;}
+  if(year===workspaceYear)return;
+  workspaceSwitching=true;select.disabled=true;
+  const app=document.querySelector('.app');if(app)app.inert=true;
+  try{
+    if(!(await flushWorkspace())){select.value=String(workspaceYear);alert('Не вдалося синхронізувати зміни. Перевірте зв’язок і збережіть резервну копію перед переходом.');return;}
+    const previousYear=workspaceYear,previousState=state,previousTag=workspaceETag,previousExecTag=executorETag,previousExecSnapshot=executorSnapshot;
+    workspaceYear=year;
+    if(!(await load())){
+      workspaceYear=previousYear;state=previousState;workspaceETag=previousTag;executorETag=previousExecTag;executorSnapshot=previousExecSnapshot;
+      select.value=String(previousYear);showSyncStatus('⚠ Рік не завантажено','var(--amber)');
+      alert('Не вдалося завантажити обраний рік. Перевірте підключення до інтернету.');return;
+    }
+    closeModal();curPid=null;curExId=null;
+    activeFilter='all';activeTypeFilter='all';activeTaskFilter='all';econActiveMetric=null;
+    ['proj-search','proj-client-filter','tasks-filter-proj','tasks-filter-exec'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+    const typeFilter=document.getElementById('proj-type-filter');if(typeFilter)typeFilter.value='all';
+    navigate('dashboard');
+  }finally{workspaceSwitching=false;select.disabled=false;if(app)app.inert=false;}
+}
+window.addEventListener('beforeunload',function(event){
+  if(workspaceRevision!==workspaceSavedRevision){event.preventDefault();event.returnValue='';}
+});
 
 function saveAdminCost(key,val){
   if(!state.adminCosts)state.adminCosts={};
@@ -1381,23 +1490,13 @@ function savePartnerInvestment(key,val){
 function save(){
   if(READONLY)return; // режим перегляду — без запису
   // Зберігаємо локально одразу
-  localStorage.setItem(LS,JSON.stringify(state));
+  localStorage.setItem(workspaceLocalKey(workspaceYear),JSON.stringify(state));
+  localStorage.setItem(workspaceLocalKey(workspaceYear)+'_dirty','1');
+  workspaceRevision++;
   // Firebase — з debounce щоб не спамити
   showSyncStatus('⟳ Збереження...','var(--accent)');
   clearTimeout(fbSaveTimer);
-  fbSaveTimer=setTimeout(async()=>{
-    try{
-      const r=await fetch(FB_URL+'/data.json',{
-        method:'PUT',
-        headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(state)
-      });
-      if(r.ok)showSyncStatus('✓ Збережено','var(--green)');
-      else showSyncStatus('⚠ Помилка збереження','var(--red)');
-    }catch(e){
-      showSyncStatus('⚠ Офлайн','var(--amber)');
-    }
-  },800);
+  fbSaveTimer=setTimeout(()=>{flushWorkspace();},800);
 }
 function uid(){return 'x'+Date.now()+Math.random().toString(36).slice(2,6);}
 function fmt(n){return new Intl.NumberFormat('uk-UA').format(Math.round(+n||0))+' ₴';}
@@ -1965,12 +2064,12 @@ function calcCashflow(){
   });
 
   // Always cover full current year Jan–Dec; extend if data goes beyond
-  const yearStart=now.getFullYear()+'-01';
-  const yearEnd=now.getFullYear()+'-12';
+  const yearStart=workspaceYear+'-01';
+  const yearEnd=workspaceYear+'-12';
   if(bwdStart>yearStart)bwdStart=yearStart;
   if(fwdEnd<yearEnd)fwdEnd=yearEnd;
 
-  const allKeys=monthRange(bwdStart,fwdEnd);
+  const allKeys=monthRange(yearStart,yearEnd);
   const fwdKeys=allKeys;
   const bwdKeys=allKeys;
 
@@ -2086,7 +2185,7 @@ function renderCashflowCharts(){
     const balance=cf.forecast.map(r=>r['Баланс місяця']);
 
     // ── Річний підсумок (тільки поточний календарний рік) ────────────────
-    const curYear=new Date().getFullYear();
+    const curYear=workspaceYear;
     const yearRows=cf.forecast.filter(r=>r['Місяць']&&r['Місяць'].startsWith(curYear+'-'));
     const yearProjectRev=yearRows.reduce((a,r)=>a+r['Прихід'],0);
     const yearInv=yearRows.reduce((a,r)=>a+r['Інвестиції'],0);
@@ -2253,7 +2352,7 @@ function renderGantt(){
     el.innerHTML='<p style="color:var(--text3);padding:12px 0;font-size:13px">Заповніть поле «Дедлайн здачі проекту» або «Очікувана дата доплати» в картці проекту</p>';
     return;
   }
-  const yr=now.getFullYear();
+  const yr=workspaceYear;
   let minD=yr+'-01-01',maxD=yr+'-12-31';
   projs.forEach(p=>{
     if(p.date&&p.date<minD)minD=p.date;
@@ -2340,10 +2439,10 @@ function renderEconomics(){
     if(m.k==='rev')cards+=bpCardInline;
   });
   cards+=`<div class="metric" style="--mc:#A974E6">`
-    +`<div class="metric-label">\u0410\u0434\u043C\u0456\u043D\u0432\u0438\u0442\u0440\u0430\u0442\u0438 ${new Date().getFullYear()}</div>`
+    +`<div class="metric-label">\u0410\u0434\u043C\u0456\u043D\u0432\u0438\u0442\u0440\u0430\u0442\u0438 ${workspaceYear}</div>`
     +`<div class="metric-value" style="color:#A974E6">${fmt(totalAdmin)}</div></div>`;
   cards+=`<div class="metric" style="--mc:#EAB94C">`
-    +`<div class="metric-label">\u0406\u043D\u0432\u0435\u0441\u0442\u0438\u0446\u0456\u0457 \u043F\u0430\u0440\u0442\u043D\u0435\u0440\u0456\u0432 ${new Date().getFullYear()}</div>`
+    +`<div class="metric-label">\u0406\u043D\u0432\u0435\u0441\u0442\u0438\u0446\u0456\u0457 \u043F\u0430\u0440\u0442\u043D\u0435\u0440\u0456\u0432 ${workspaceYear}</div>`
     +`<div class="metric-value" style="color:#EAB94C">${fmt(totalInv)}</div></div>`;
   const netAfterAdmin=pls.reduce((a,x)=>a+(x.pl.net||0),0)-totalAdmin;
   const nacColor=netAfterAdmin>=0?'var(--green)':'var(--red)';
@@ -2403,7 +2502,7 @@ function renderEconomics(){
   }else{
     panel='<div style="margin-top:16px;text-align:center;color:var(--text3);font-size:13px;padding:8px">Натисніть на будь-який показник, щоб побачити розшифровку по проектах</div>';
   }
-  const year=new Date().getFullYear();
+  const year=workspaceYear;
   const MON_SHORT=['Січ','Лют','Бер','Кві','Тра','Чер','Лип','Сер','Вер','Жов','Лис','Гру'];
   const adminInputs=MON_SHORT.map((mn,i)=>{
     const key=year+'-'+String(i+1).padStart(2,'0');
@@ -2478,10 +2577,12 @@ function renderEconomics(){
 function renderDashboard(){
   const el=document.getElementById('dash-metrics');
   if(!state.projects.length){
-    el.innerHTML='';
-    document.getElementById('dash-attention').innerHTML=emptyState('dashboard','Вітаємо в АрмаБуд!','Тут буде зведена аналітика по всіх проектах — кількість, доходи, виплати, податки й прибуток. Почніть зі створення першого проекту.','<button class="btn primary" onclick="navigate(\'projects\')">Перейти до проектів</button>');
+    el.innerHTML=`<div class="metrics">${['Проєкти','Дохід','Витрати','Прибуток'].map((label,i)=>`<div class="metric"><div class="metric-label">${label}</div><div class="metric-value">${i?'0 ₴':'0'}</div></div>`).join('')}</div>`;
+    document.getElementById('dash-extra').innerHTML='';
+    document.getElementById('dash-attention').innerHTML=emptyState('dashboard','Робочий рік '+workspaceYear,'Проєктів поки немає. Створіть перший проєкт у цьому році.','<button class="btn primary" onclick="navigate(\'projects\')">Перейти до проектів</button>');
     return;
   }
+  renderAttention();
 
   // Підсумки (без БП)
   let tR=0,tCosts=0,tAdv=0,tRemain=0,tPaid=0,tToPay=0,tTax=0,tNet=0;
@@ -2652,7 +2753,7 @@ function catColor(name){return'#4a9eff';}
 function renderAdminCosts(){
   const el=document.getElementById('admin-costs-content');if(!el)return;
   const imports=state.adminImports||{};
-  const curYear=new Date().getFullYear();
+  const curYear=workspaceYear;
 
   // Підрахунок по місяцях
   const monthTotals={};   // {mKey: total}
@@ -3023,7 +3124,7 @@ function renderDashExtra(){
   if(!state.projects.length){el.innerHTML='';return;}
 
   // ── Річні показники для діаграм ──────────────────────────────────────
-  const curYear=new Date().getFullYear();
+  const curYear=workspaceYear;
   const yearProjectRev=(state.projects||[]).filter(p=>p.type!=='БП').reduce((a,p)=>{
     const ep=p.expectedPaymentDate||p.deadline||'';
     if(!ep.startsWith(curYear+'-')&&!ep.startsWith(curYear+'/'))return a;
@@ -4071,7 +4172,7 @@ function renderExecutorDetail(){
 
 function openEditExCurrent(){openEditEx(curExId);}
 function delExCurrent(){
-  if(!confirm('Видалити виконавця?'))return;
+  if(!confirm('Видалити виконавця зі спільного довідника 2026 та 2027 років? Його ім’я може зникнути з раніше призначених розділів і задач.'))return;
   state.executors=state.executors.filter(e=>e.id!==curExId);
   save();navigate('executors');
 }
@@ -4101,14 +4202,14 @@ function openModal(name){
     document.getElementById('p-drive').value='';
     document.getElementById('p-gchat').value='';
     document.getElementById('p-tg').value='';
-    document.getElementById('p-date').value=new Date().toISOString().slice(0,10);
+    document.getElementById('p-date').value=defaultWorkspaceDate();
   }else if(name==='templates'){
     openTemplatesModal();return;
   }else if(name==='add-advance'){
     document.getElementById('overlay').classList.add('show');
     document.getElementById('modal-add-advance').style.display='block';
     document.getElementById('edit-advance-idx').value='';
-    document.getElementById('adv-date').value=new Date().toISOString().slice(0,10);
+    document.getElementById('adv-date').value=defaultWorkspaceDate();
     document.getElementById('adv-amount').value='';
     document.getElementById('adv-note').value='';
   }else if(name==='add-section'){
@@ -4572,7 +4673,7 @@ function openQuickPay(i){
   document.querySelectorAll('.modal').forEach(m=>{if(m.id!=='modal-quickpay')m.style.display='none';});
   document.getElementById('qp-section-idx').value=i;
   document.getElementById('qp-amount').value=remain>0?remain:'';
-  document.getElementById('qp-date').value=new Date().toISOString().slice(0,10);
+  document.getElementById('qp-date').value=defaultWorkspaceDate();
   document.getElementById('qp-note').value='';
   document.getElementById('qp-info').innerHTML=`
     <div style="font-weight:600;margin-bottom:6px">${s.name}</div>
@@ -4645,7 +4746,7 @@ function openEditEx(id){
 }
 
 function delEx(id){
-  if(!confirm('Видалити виконавця?'))return;
+  if(!confirm('Видалити виконавця зі спільного довідника 2026 та 2027 років? Його ім’я може зникнути з раніше призначених розділів і задач.'))return;
   state.executors=state.executors.filter(e=>e.id!==id);
   save();renderExecutors();
 }
@@ -5036,7 +5137,7 @@ function exportData(){
   const b=new Blob([JSON.stringify(state,null,2)],{type:'application/json'});
   const a=document.createElement('a');
   a.href=URL.createObjectURL(b);
-  a.download='armabudproject_'+new Date().toISOString().slice(0,10)+'.json';
+  a.download='armabudproject_'+workspaceYear+'_'+new Date().toISOString().slice(0,10)+'.json';
   a.click();
 }
 
@@ -5045,7 +5146,7 @@ function importData(event){
   const reader=new FileReader();
   reader.onload=e=>{
     try{const data=JSON.parse(e.target.result);
-      if(!confirm('Замінити всі поточні дані?'))return;
+      if(!confirm('Замінити дані за '+workspaceYear+' рік? Довідник виконавців спільний для всіх років.'))return;
       state=data;save();navigate('dashboard');alert('Імпорт успішний!');
     }catch(err){alert('Помилка формату JSON');}
   };
@@ -5059,7 +5160,9 @@ try{initMascots();}catch(e){}
 try{applyReadonly();}catch(e){}
 try{updateRadarBadge();}catch(e){}
 
-load().then(()=>navigate('dashboard'));
+const startupApp=document.querySelector('.app');if(startupApp)startupApp.inert=true;
+document.getElementById('work-year').value=String(workspaceYear);
+load().then(()=>{navigate('dashboard');if(workspaceRevision!==workspaceSavedRevision)flushWorkspace();}).finally(()=>{if(startupApp)startupApp.inert=false;});
 
 // ═══════════════════════════════════════════════════
 // Вбудований генератор XLSX (без зовнішніх залежностей)
@@ -5515,7 +5618,7 @@ function exportProjectsPdf(){
 // ── ЕКОНОМІКА (PDF) ──
 function exportEconomicsPdf(){
   if(!state.projects.length){alert('Немає даних для звіту');return;}
-  const curYear=new Date().getFullYear();
+  const curYear=workspaceYear;
   const MON_UA=['Січень','Лютий','Березень','Квітень','Травень','Червень','Липень','Серпень','Вересень','Жовтень','Листопад','Грудень'];
   const MON_S=['Січ','Лют','Бер','Кві','Тра','Чер','Лип','Сер','Вер','Жов','Лис','Гру'];
   const pls=state.projects.filter(p=>p.type!=='БП').map(p=>({p,pl:calcPnl(p)}));

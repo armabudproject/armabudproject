@@ -1,0 +1,2 @@
+# Private local backups contain business data and must never be published.
+.local-backups/
