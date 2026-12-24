@@ -1,0 +1,14 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "data": {
+      ".read": "auth != null && auth.token.email == 'data@armabudproject.com' && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com'",
+      ".write": "auth != null && auth.token.email == 'data@armabudproject.com' && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com'"
+    },
+    "yearWorkspaces": {
+      ".read": "auth != null && auth.token.email == 'data@armabudproject.com' && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com'",
+      ".write": "auth != null && auth.token.email == 'data@armabudproject.com' && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com'"
+    }
+  }
+}

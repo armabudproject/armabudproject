@@ -5,7 +5,6 @@ const vm=require('node:vm');
 const html=fs.readFileSync('index.html','utf8');
 let script=[...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m=>m[1]).find(s=>s.includes('async function switchWorkspaceYear'));
 assert.ok(script);
-script=script.replace("load().then(()=>{navigate('dashboard');if(workspaceRevision!==workspaceSavedRevision)flushWorkspace();}).finally(()=>{if(startupApp)startupApp.inert=false;});",'');
 const original={projects:[{id:'old',name:'2026',revenue:1000000}],executors:[{id:'e1',name:'Ірина'}],tasks:[]};
 const store={'/data.json':structuredClone(original),'/yearWorkspaces/2027.json':null};
 const versions={'/data.json':1,'/yearWorkspaces/2027.json':1,'/data/executors.json':1};
@@ -18,7 +17,7 @@ function firebasePrune(value){
 }
 function current(path){return path==='/data/executors.json'?store['/data.json'].executors:store[path];}
 const fetch=async(url,options={})=>{
-  const path=new URL(url).pathname;
+  const parsed=new URL(url);assert.equal(parsed.searchParams.get('auth'),'test-id-token');const path=parsed.pathname;
   const method=options.method||'GET';
   if(method==='GET')return {ok:true,headers:{get:n=>n.toLowerCase()==='etag'?'v'+versions[path]:null},json:async()=>structuredClone(current(path))};
   if(rejectWrites||options.headers['if-match']!=='v'+versions[path])return {ok:false,status:412};
@@ -35,7 +34,7 @@ const document={getElementById:element,querySelector:q=>q==='.app'?app:null,quer
 const values=new Map();
 const localStorage={getItem:k=>values.has(k)?values.get(k):null,setItem:(k,v)=>values.set(k,String(v)),removeItem:k=>values.delete(k)};
 const alerts=[];
-const context={document,localStorage,fetch,URL,URLSearchParams,Intl,Date,Math,JSON,console,location:{search:''},setTimeout:()=>1,clearTimeout(){},requestAnimationFrame(){},alert:x=>alerts.push(x),ArmabudWorkspaces:require('../workspace-years.js')};
+const context={document,localStorage,fetch,ArmabudAuth:{start(){},token:async()=>'test-id-token'},URL,URLSearchParams,Intl,Date,Math,JSON,console,location:{search:''},setTimeout:()=>1,clearTimeout(){},requestAnimationFrame(){},alert:x=>alerts.push(x),ArmabudWorkspaces:require('../workspace-years.js')};
 context.window=context;context.addEventListener=()=>{};
 vm.createContext(context);vm.runInContext(script,context);
 vm.runInContext('navigate=function(){};closeModal=function(){};',context);

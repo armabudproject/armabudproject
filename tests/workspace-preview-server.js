@@ -27,6 +27,10 @@ http.createServer((req,res)=>{
     }
     res.statusCode=405;return res.end('{}');
   }
+  if(url.pathname==='/auth-client.js'){
+    res.setHeader('Content-Type','application/javascript');
+    return res.end("window.ArmabudAuth={token:async()=> 'synthetic-token',start:async f=>{await f();document.body.classList.remove('auth-locked');document.querySelector('.app').inert=false},signOut:async()=>{}};");
+  }
   const relative=url.pathname==='/'?'index.html':url.pathname.slice(1);
   if(relative.startsWith('.')||relative.includes('/.')){res.statusCode=403;return res.end();}
   const file=path.resolve(root,relative);

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'armabud-shell-v2';
-const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './logo.png', './workspace-years.js'];
+const CACHE_NAME = 'armabud-shell-v3-auth';
+const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './logo.png', './workspace-years.js', './auth-client.js'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)));
@@ -14,7 +14,7 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
-  if (event.request.method !== 'GET') return;
+  if (event.request.method !== 'GET' || new URL(event.request.url).origin !== self.location.origin) return;
   event.respondWith(
     fetch(event.request).then(response => {
       const copy = response.clone();
